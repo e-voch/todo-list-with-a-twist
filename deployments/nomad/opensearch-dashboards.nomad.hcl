@@ -44,7 +44,7 @@ job "opensearch-dashboards" {
         destination = "local/os.env"
         env         = true
         data        = <<EOF
-{{ range service "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ end }}{{ end }}
+{{ range service "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ end }}
 EOF
       }
 

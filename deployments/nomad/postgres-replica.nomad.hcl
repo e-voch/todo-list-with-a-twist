@@ -64,8 +64,7 @@ job "postgres-replica" {
         env         = true
         data        = <<EOF
 {{ range service "postgres" }}PRIMARY_HOST={{ .Address }}
-PRIMARY_PORT={{ .Port }}{{ else }}{{ range nomadService "postgres" }}PRIMARY_HOST={{ .Address }}
-PRIMARY_PORT={{ .Port }}{{ end }}{{ end }}
+PRIMARY_PORT={{ .Port }}{{ end }}
 EOF
       }
 

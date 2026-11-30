@@ -9,7 +9,7 @@ job "redis" {
     service {
       name     = "redis"
       port     = "redis"
-      provider = "consul"     # Nomad's built-in service discovery, so you don't need Consul yet
+      provider = "consul"
     }
 
     task "redis" {

@@ -46,8 +46,7 @@ datasources:
     access: proxy
     isDefault: true
 {{ range service "prometheus" }}    url: http://{{ .Address }}:{{ .Port }}
-{{ else }}{{ range nomadService "prometheus" }}    url: http://{{ .Address }}:{{ .Port }}
-{{ end }}{{ end }}
+{{ end }}
 EOF
       }
 
