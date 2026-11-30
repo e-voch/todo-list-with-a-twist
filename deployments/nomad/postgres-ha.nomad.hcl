@@ -55,6 +55,18 @@ job "postgres-ha" {
       port     = "api"
       provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes services with this tag
+
+      # 200 only on the leader, or on a replica that is streaming and less
+      # than 16 MB behind. In an update Nomad waits for this before replacing
+      # the next member, so the other member is caught up and can take over
+      # (without it, a resize on 2026-11-30 caused two promotions, not one).
+      # No check_restart: a failing check must never make Nomad kill Patroni.
+      check {
+        type     = "http"
+        path     = "/readiness?lag=16MB"
+        interval = "5s"
+        timeout  = "2s"
+      }
     }
 
     task "patroni" {
@@ -159,11 +171,14 @@ SQL
 EOF
       }
 
-      # Small while testing with an empty database; raise to the old
-      # primary's 1500 MHz / 512 MB at the switchover, when its job stops.
+      # Memory matches the old primary (postgres.nomad.hcl): it is a hard limit,
+      # and 256 MiB got Postgres OOM killed under ~100 connections. CPU is only
+      # a placement reservation; 600 MHz is about what the old primary measured
+      # at 450 req/s, and is what fits next to it on Private-Nomad-3. Raise to
+      # its 1500 MHz once the old postgres job stops.
       resources {
-        cpu    = 200
-        memory = 256
+        cpu    = 600
+        memory = 512
       }
     }
   }
