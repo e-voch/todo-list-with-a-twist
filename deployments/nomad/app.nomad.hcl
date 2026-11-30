@@ -132,7 +132,7 @@ job "app" {
     service {
       name     = "todo-app"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       # Opt in to Traefik, which sends every path to these instances.
       tags = [
         "traefik.enable=true",
@@ -150,7 +150,7 @@ job "app" {
     service {
       name     = "todo-app-metrics"
       port     = "metrics"
-      provider = "nomad"
+      provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes services with this tag
       check {
         type     = "http"
@@ -178,7 +178,7 @@ job "app" {
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
 EOF
       }
 
@@ -229,10 +229,10 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
-{{ range service "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
-{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
-{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+{{ range service "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
+{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
 EOF
       }
 
@@ -266,7 +266,7 @@ EOF
     service {
       name     = "worker-metrics"
       port     = "metrics"
-      provider = "nomad"
+      provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes services with this tag
       check {
         type     = "http"
@@ -316,9 +316,9 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
-{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
-{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
+{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
 EOF
       }
 

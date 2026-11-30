@@ -26,7 +26,7 @@ job "traefik" {
     service {
       name     = "traefik"
       port     = "admin"
-      provider = "nomad"
+      provider = "consul"
       # --metrics.prometheus serves /metrics on this admin port.
       tags     = ["metrics"]
       check {
@@ -50,16 +50,11 @@ job "traefik" {
           "--api.insecure=true", # dashboard without login: admin port is private
           "--ping=true",
           "--metrics.prometheus=true",
-          # Ask the Nomad agent on this node where the services are.
-          "--providers.nomad=true",
-          "--providers.nomad.endpoint.address=http://${attr.unique.network.ip-address}:4646",
-          # Only route services that opt in with a traefik.enable=true tag,
-          # so Postgres, Grafana and the rest are never exposed by accident.
-          "--providers.nomad.exposedByDefault=false",
-          # The same from Consul's catalog, while services move there one job
-          # at a time (docs/adr/0001). The Nomad provider goes once all have.
+          # Ask the Consul agent on this node where the services are.
           "--providers.consulcatalog=true",
           "--providers.consulcatalog.endpoint.address=${attr.unique.network.ip-address}:8500",
+          # Only route services that opt in with a traefik.enable=true tag,
+          # so Postgres, Grafana and the rest are never exposed by accident.
           "--providers.consulcatalog.exposedByDefault=false",
         ]
       }
