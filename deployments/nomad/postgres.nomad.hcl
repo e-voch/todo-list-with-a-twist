@@ -23,7 +23,7 @@ job "postgres" {
     service {
       name     = "postgres"
       port     = "db"
-      provider = "nomad"
+      provider = "consul"
 
       # Nomad marks the service unhealthy if the port stops answering.
       check {

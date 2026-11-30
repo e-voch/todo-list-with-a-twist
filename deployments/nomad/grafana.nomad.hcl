@@ -14,7 +14,7 @@ job "grafana" {
     service {
       name     = "grafana"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       check {
         type     = "http"
         path     = "/api/health"
@@ -45,8 +45,9 @@ datasources:
     type: prometheus
     access: proxy
     isDefault: true
-{{ range nomadService "prometheus" }}    url: http://{{ .Address }}:{{ .Port }}
-{{ end }}
+{{ range service "prometheus" }}    url: http://{{ .Address }}:{{ .Port }}
+{{ else }}{{ range nomadService "prometheus" }}    url: http://{{ .Address }}:{{ .Port }}
+{{ end }}{{ end }}
 EOF
       }
 

@@ -19,7 +19,7 @@ job "opensearch-dashboards" {
     service {
       name     = "opensearch-dashboards"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       check {
         type     = "http"
         path     = "/api/status"
@@ -44,7 +44,7 @@ job "opensearch-dashboards" {
         destination = "local/os.env"
         env         = true
         data        = <<EOF
-{{ range nomadService "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ end }}
+{{ range service "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "opensearch" }}OPENSEARCH_HOSTS=http://{{ .Address }}:{{ .Port }}{{ end }}{{ end }}
 EOF
       }
 

@@ -13,7 +13,7 @@ job "autoscaler" {
     service {
       name     = "autoscaler"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       check {
         type     = "http"
         path     = "/v1/health"
@@ -58,7 +58,7 @@ nomad {
 apm "prometheus" {
   driver = "prometheus"
   config = {
-    address = "{{ range nomadService "prometheus" }}http://{{ .Address }}:{{ .Port }}{{ end }}"
+    address = "{{ range service "prometheus" }}http://{{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "prometheus" }}http://{{ .Address }}:{{ .Port }}{{ end }}{{ end }}"
   }
 }
 

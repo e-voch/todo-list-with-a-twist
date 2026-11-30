@@ -83,9 +83,11 @@ EOF
 [OUTPUT]
     Name               opensearch
     Match              nomad
-{{ range nomadService "opensearch" }}    Host               {{ .Address }}
+{{ range service "opensearch" }}    Host               {{ .Address }}
     Port               {{ .Port }}
-{{ end }}    Logstash_Format    On
+{{ else }}{{ range nomadService "opensearch" }}    Host               {{ .Address }}
+    Port               {{ .Port }}
+{{ end }}{{ end }}    Logstash_Format    On
     Logstash_Prefix    nomad-logs
     Suppress_Type_Name On
 EOF

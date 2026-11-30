@@ -21,7 +21,7 @@ job "opensearch" {
     service {
       name     = "opensearch"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       check {
         type     = "http"
         path     = "/_cluster/health"

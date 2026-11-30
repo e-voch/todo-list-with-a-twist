@@ -15,7 +15,7 @@ job "node-exporter" {
     service {
       name     = "node-exporter"
       port     = "metrics"
-      provider = "nomad"
+      provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes services with this tag
       check {
         type     = "http"
@@ -42,4 +42,4 @@ job "node-exporter" {
       }
     }
   }
-}
+} 

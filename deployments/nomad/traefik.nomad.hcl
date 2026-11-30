@@ -56,6 +56,11 @@ job "traefik" {
           # Only route services that opt in with a traefik.enable=true tag,
           # so Postgres, Grafana and the rest are never exposed by accident.
           "--providers.nomad.exposedByDefault=false",
+          # The same from Consul's catalog, while services move there one job
+          # at a time (docs/adr/0001). The Nomad provider goes once all have.
+          "--providers.consulcatalog=true",
+          "--providers.consulcatalog.endpoint.address=${attr.unique.network.ip-address}:8500",
+          "--providers.consulcatalog.exposedByDefault=false",
         ]
       }
 
