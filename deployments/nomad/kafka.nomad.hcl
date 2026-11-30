@@ -20,7 +20,7 @@ job "kafka" {
     service {
       name     = "kafka"
       port     = "kafka"
-      provider = "nomad"
+      provider = "consul"
 
       check {
         type     = "tcp"

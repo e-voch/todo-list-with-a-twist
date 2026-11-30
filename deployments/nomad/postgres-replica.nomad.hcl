@@ -27,7 +27,7 @@ job "postgres-replica" {
     service {
       name     = "postgres-replica"
       port     = "db"
-      provider = "nomad"
+      provider = "consul"
       check {
         type     = "tcp"
         interval = "5s"
@@ -63,8 +63,9 @@ job "postgres-replica" {
         destination = "local/primary.env"
         env         = true
         data        = <<EOF
-{{ range nomadService "postgres" }}PRIMARY_HOST={{ .Address }}
-PRIMARY_PORT={{ .Port }}{{ end }}
+{{ range service "postgres" }}PRIMARY_HOST={{ .Address }}
+PRIMARY_PORT={{ .Port }}{{ else }}{{ range nomadService "postgres" }}PRIMARY_HOST={{ .Address }}
+PRIMARY_PORT={{ .Port }}{{ end }}{{ end }}
 EOF
       }
 

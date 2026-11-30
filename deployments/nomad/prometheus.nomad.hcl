@@ -23,7 +23,7 @@ job "prometheus" {
     service {
       name     = "prometheus"
       port     = "http"
-      provider = "nomad"
+      provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes its own /metrics too
       check {
         type     = "http"
@@ -72,6 +72,22 @@ scrape_configs:
         target_label: job
       # Except the app, which keeps job="todo" so the dashboard queries still match.
       - source_labels: [__meta_nomad_service]
+        regex: todo-app-metrics
+        target_label: job
+        replacement: todo
+
+  # The same rules for services registered in Consul, while they move there
+  # one job at a time (docs/adr/0001). The Nomad job above goes once all have.
+  - job_name: consul-services
+    consul_sd_configs:
+      - server: {{ env "attr.unique.network.ip-address" }}:8500
+    relabel_configs:
+      - source_labels: [__meta_consul_tags]
+        regex: .*,metrics,.*
+        action: keep
+      - source_labels: [__meta_consul_service]
+        target_label: job
+      - source_labels: [__meta_consul_service]
         regex: todo-app-metrics
         target_label: job
         replacement: todo

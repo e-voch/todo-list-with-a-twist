@@ -1,3 +1,67 @@
+# HAProxy config for the sidecar in the app and worker groups. It sends
+# connections on :5000 to the Patroni leader and on :5001 to the replicas, or
+# to the leader if no replica is healthy (postgres-ha.nomad.hcl).
+#
+# HAProxy finds the members itself through Consul DNS (service postgres-ha,
+# which Patroni registers), so a member that moves needs no config change or
+# reload. Every 2 s it asks each member's Patroni API (static port 8008) which
+# role it has, so after a failover :5000 follows the new leader.
+locals {
+  haproxy_cfg = <<EOF
+global
+  maxconn 200
+  # No "log" line: HAProxy already writes server up/down and DNS changes to
+  # stderr as warnings (with startup errors), and per-connection logs aren't
+  # wanted. A "log stdout" line would print each of those events a second time.
+
+# Consul DNS on this node's agent.
+resolvers consul
+  nameserver consul {{ env "attr.unique.network.ip-address" }}:8600
+  accepted_payload_size 8192 # room for several SRV answers in one reply
+  timeout resolve 1s         # ask again every second
+  timeout retry 1s
+  hold valid 10s             # trust a good answer this long if Consul stops answering
+  hold obsolete 30s          # keep a vanished member 30 s before emptying its slot
+
+defaults
+  mode tcp # pass the Postgres bytes through, don't parse them
+  timeout connect 3s
+  timeout client 30m
+  timeout server 30m
+  timeout check 2s
+  # check every 2 s; 2 failures = down, 2 successes = up. When a server goes
+  # down, close its open connections so the app's pools don't keep using it.
+  default-server inter 2s fall 2 rise 2 on-marked-down shutdown-sessions
+
+# :5000, writes: always the leader.
+frontend writes
+  bind :5000
+  default_backend primary
+
+# :5001, reads: the replicas, or the leader if no replica is healthy.
+frontend reads
+  bind :5001
+  use_backend replicas if { nbsrv(replicas) gt 0 }
+  default_backend primary
+
+# Both backends get the same members from DNS. Each one's health check picks
+# which of them may take connections. 3 slots, one per pgha volume.
+# init-addr none: start even if DNS has no answer yet; slots fill in later.
+backend primary
+  option httpchk
+  http-check send meth GET uri /primary # 200 only on the leader
+  http-check expect status 200
+  server-template pg 3 _postgres-ha._tcp.service.consul resolvers consul resolve-prefer ipv4 init-addr none check port 8008
+
+backend replicas
+  balance roundrobin
+  option httpchk
+  http-check send meth GET uri /replica # 200 only on a healthy, streaming replica
+  http-check expect status 200
+  server-template pg 3 _postgres-ha._tcp.service.consul resolvers consul resolve-prefer ipv4 init-addr none check port 8008
+EOF
+}
+
 job "app" {
   type = "service"
 
@@ -54,6 +118,15 @@ job "app" {
       port "metrics" {
         to = 9091
       }
+      # HAProxy (task "haproxy"): leader and replicas. Each group gets its own
+      # dynamic ports on the server's IP; the default network mode gives every
+      # task its own network, so tasks can't share 127.0.0.1.
+      port "pg_rw" {
+        to = 5000
+      }
+      port "pg_ro" {
+        to = 5001
+      }
     }
 
     service {
@@ -105,13 +178,41 @@ job "app" {
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
 EOF
       }
 
       resources {
         cpu    = 100
         memory = 64
+      }
+    }
+
+    task "haproxy" {
+      lifecycle {
+        hook    = "prestart"
+        sidecar = true # start before the app and keep running next to it
+      }
+
+      driver = "docker"
+      config {
+        image = "haproxy:3.2.27"
+        ports = ["pg_rw", "pg_ro"]
+        # The image's entrypoint adds -W (master-worker), which makes SIGUSR2
+        # reload the config without dropping open connections.
+        args = ["-f", "/local/haproxy.cfg"]
+      }
+
+      template {
+        destination   = "local/haproxy.cfg"
+        data          = local.haproxy_cfg
+        change_mode   = "signal"
+        change_signal = "SIGUSR2"
+      }
+
+      resources {
+        cpu    = 50
+        memory = 32
       }
     }
 
@@ -128,10 +229,10 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
-{{ range nomadService "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
-{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
-{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
+{{ range service "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
+{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
+{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
 EOF
       }
 
@@ -152,6 +253,13 @@ EOF
       port "metrics" {
         to = 9091
       }
+      # HAProxy, as in the app group.
+      port "pg_rw" {
+        to = 5000
+      }
+      port "pg_ro" {
+        to = 5001
+      }
     }
 
     # The worker serves no web pages, only /metrics for Prometheus.
@@ -168,6 +276,33 @@ EOF
       }
     }
 
+    # Same as the app group's haproxy task.
+    task "haproxy" {
+      lifecycle {
+        hook    = "prestart"
+        sidecar = true
+      }
+
+      driver = "docker"
+      config {
+        image = "haproxy:3.2.27"
+        ports = ["pg_rw", "pg_ro"]
+        args  = ["-f", "/local/haproxy.cfg"]
+      }
+
+      template {
+        destination   = "local/haproxy.cfg"
+        data          = local.haproxy_cfg
+        change_mode   = "signal"
+        change_signal = "SIGUSR2"
+      }
+
+      resources {
+        cpu    = 50
+        memory = 32
+      }
+    }
+
     task "worker" {
       driver = "docker"
       config {
@@ -181,9 +316,9 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
-{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
-{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
+{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ else }}{{ range nomadService "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}{{ end }}
+{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
+{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ else }}{{ range nomadService "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}{{ end }}
 EOF
       }
 

@@ -35,36 +35,25 @@ job "postgres-ha" {
       attachment_mode = "file-system"
     }
 
-    # Dynamic ports: members find each other through Consul, where each one
-    # publishes its own address, not through fixed ports.
+    # db is dynamic: HAProxy gets each member's db port from Consul DNS (SRV).
+    # api is fixed at 8008 on every server, because HAProxy checks every
+    # member's Patroni API on the same port. One member per server, so no clash.
     network {
       port "db" { to = 5432 }
-      port "api" { to = 8008 }
-    }
-
-    # Every member, primary or replica. HAProxy (phase 3) asks each one's
-    # Patroni API whether it is the primary.
-    service {
-      name     = "postgres-ha"
-      port     = "db"
-      provider = "nomad"
-
-      # Patroni's /health answers 200 while its Postgres is running, whatever
-      # its role.
-      check {
-        type     = "http"
-        port     = "api"
-        path     = "/health"
-        interval = "10s"
-        timeout  = "2s"
+      port "api" {
+        static = 8008
+        to     = 8008
       }
     }
+
+    # No "postgres-ha" service here: Patroni registers that itself in Consul
+    # (register_service), with a primary/replica tag and its own health check.
 
     # Patroni's REST API, which also serves Prometheus metrics on /metrics.
     service {
       name     = "postgres-ha-api"
       port     = "api"
-      provider = "nomad"
+      provider = "consul"
       tags     = ["metrics"] # Prometheus scrapes services with this tag
     }
 
