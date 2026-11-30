@@ -178,7 +178,7 @@ job "app" {
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+DATABASE_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_rw" }}/todo?sslmode=disable
 EOF
       }
 
@@ -229,8 +229,8 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
-{{ range service "postgres-replica" }}DATABASE_READ_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+DATABASE_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_rw" }}/todo?sslmode=disable
+DATABASE_READ_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_ro" }}/todo?sslmode=disable
 {{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
 {{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
 EOF
@@ -316,7 +316,7 @@ EOF
         destination = "local/env"
         env         = true
         data        = <<EOF
-{{ range service "postgres" }}DATABASE_URL=postgres://todo:todo@{{ .Address }}:{{ .Port }}/todo?sslmode=disable{{ end }}
+DATABASE_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_rw" }}/todo?sslmode=disable
 {{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
 {{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
 EOF
