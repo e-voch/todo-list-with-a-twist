@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,13 @@ import (
 )
 
 var discard = slog.New(slog.DiscardHandler)
+
+// postForm builds a POST of form, the way the page's forms send it.
+func postForm(target string, form url.Values) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return req
+}
 
 func Test_notFoundHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/does-not-exits", nil)
@@ -45,13 +53,13 @@ func Test_faviconHandler(t *testing.T) {
 	}
 }
 
-func Test_homeHandler_Create(t *testing.T) {
+func Test_createHandler(t *testing.T) {
 	store := newFakeStore()
 	pub := &fakePublisher{}
-	req := httptest.NewRequest(http.MethodGet, "/?ftitle=Buy&fdescription=Milk", nil)
+	req := postForm("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}})
 	rec := httptest.NewRecorder()
 
-	homeHandler(store, pub, discard)(rec, req)
+	createHandler(store, pub, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -93,7 +101,7 @@ func Test_homeHandler_List(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	homeHandler(store, &fakePublisher{}, discard)(rec, req)
+	homeHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -113,7 +121,7 @@ func Test_deleteHandler(t *testing.T) {
 	}
 
 	pub := &fakePublisher{}
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/delete/?id=%s", id), nil)
+	req := postForm("/delete/", url.Values{"id": {id.String()}})
 	rec := httptest.NewRecorder()
 
 	deleteHandler(store, pub, discard)(rec, req)
@@ -140,7 +148,7 @@ func Test_deleteHandler(t *testing.T) {
 
 func Test_deleteHandler_InvalidID(t *testing.T) {
 	pub := &fakePublisher{}
-	req := httptest.NewRequest(http.MethodGet, "/delete/?id=abc", nil)
+	req := postForm("/delete/", url.Values{"id": {"abc"}})
 	rec := httptest.NewRecorder()
 
 	deleteHandler(newFakeStore(), pub, discard)(rec, req)
@@ -156,12 +164,12 @@ func Test_deleteHandler_InvalidID(t *testing.T) {
 	}
 }
 
-func Test_editHandler_InvalidID(t *testing.T) {
+func Test_editFormHandler_InvalidID(t *testing.T) {
 	store := newFakeStore()
 	req := httptest.NewRequest(http.MethodGet, "/edit/?id=abc", nil)
 	rec := httptest.NewRecorder()
 
-	editHandler(store, &fakePublisher{}, discard)(rec, req)
+	editFormHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -171,7 +179,7 @@ func Test_editHandler_InvalidID(t *testing.T) {
 	}
 }
 
-func Test_editHandler_Form(t *testing.T) {
+func Test_editFormHandler(t *testing.T) {
 	store := newFakeStore()
 	id := uuid.Must(uuid.NewV7())
 	if err := store.Create(id, "Buy", "Milk"); err != nil {
@@ -181,7 +189,7 @@ func Test_editHandler_Form(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/edit/?id=%s", id), nil)
 	rec := httptest.NewRecorder()
 
-	editHandler(store, &fakePublisher{}, discard)(rec, req)
+	editFormHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -195,7 +203,7 @@ func Test_editHandler_Form(t *testing.T) {
 	}
 }
 
-func Test_editHandler_Save(t *testing.T) {
+func Test_updateHandler(t *testing.T) {
 	store := newFakeStore()
 	id := uuid.Must(uuid.NewV7())
 	if err := store.Create(id, "Buy", "Milk"); err != nil {
@@ -203,10 +211,10 @@ func Test_editHandler_Save(t *testing.T) {
 	}
 
 	pub := &fakePublisher{}
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/edit/?id=%s&ftitle=Sell&fdescription=Bread", id), nil)
+	req := postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})
 	rec := httptest.NewRecorder()
 
-	editHandler(store, pub, discard)(rec, req)
+	updateHandler(store, pub, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -342,19 +350,19 @@ func Test_handlers_StoreError(t *testing.T) {
 	tests := []struct {
 		name    string
 		handler http.HandlerFunc
-		url     string
+		req     *http.Request
 	}{
-		{"home create", homeHandler(failingStore{}, pub, discard), "/?ftitle=Buy&fdescription=Milk"},
-		{"home list", homeHandler(failingStore{}, pub, discard), "/"},
-		{"delete", deleteHandler(failingStore{}, pub, discard), "/delete/?id=" + id.String()},
-		{"edit save", editHandler(failingStore{}, pub, discard), "/edit/?id=" + id.String() + "&ftitle=Sell&fdescription=Bread"},
+		{"create", createHandler(failingStore{}, pub, discard), postForm("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}})},
+		{"home list", homeHandler(failingStore{}, discard), httptest.NewRequest(http.MethodGet, "/", nil)},
+		{"delete", deleteHandler(failingStore{}, pub, discard), postForm("/delete/", url.Values{"id": {id.String()}})},
+		{"update", updateHandler(failingStore{}, pub, discard), postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})},
 		// A failing store is not a missing task: it must be a 500, not a 404.
-		{"edit form", editHandler(failingStore{}, pub, discard), "/edit/?id=" + id.String()},
+		{"edit form", editFormHandler(failingStore{}, discard), httptest.NewRequest(http.MethodGet, "/edit/?id="+id.String(), nil)},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			req := tt.req
 			rec := httptest.NewRecorder()
 
 			tt.handler(rec, req)
@@ -383,16 +391,16 @@ func Test_handlers_PublishError(t *testing.T) {
 	tests := []struct {
 		name    string
 		handler http.HandlerFunc
-		url     string
+		req     *http.Request
 	}{
-		{"home create", homeHandler(store, failingPublisher{}, discard), "/?ftitle=New&fdescription=Task"},
-		{"edit save", editHandler(store, failingPublisher{}, discard), "/edit/?id=" + id.String() + "&ftitle=Sell&fdescription=Bread"},
-		{"delete", deleteHandler(store, failingPublisher{}, discard), "/delete/?id=" + id.String()},
+		{"create", createHandler(store, failingPublisher{}, discard), postForm("/", url.Values{"ftitle": {"New"}, "fdescription": {"Task"}})},
+		{"update", updateHandler(store, failingPublisher{}, discard), postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})},
+		{"delete", deleteHandler(store, failingPublisher{}, discard), postForm("/delete/", url.Values{"id": {id.String()}})},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			req := tt.req
 			rec := httptest.NewRecorder()
 
 			tt.handler(rec, req)
@@ -413,12 +421,12 @@ func Test_handlers_PublishError(t *testing.T) {
 	}
 }
 
-func Test_editHandler_MissingTask(t *testing.T) {
+func Test_editFormHandler_MissingTask(t *testing.T) {
 	store := newFakeStore()
 	req := httptest.NewRequest(http.MethodGet, "/edit/?id="+uuid.Must(uuid.NewV7()).String(), nil)
 	rec := httptest.NewRecorder()
 
-	editHandler(store, &fakePublisher{}, discard)(rec, req)
+	editFormHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -449,7 +457,7 @@ func Test_homeHandler_Pagination(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			homeHandler(store, &fakePublisher{}, discard)(rec, httptest.NewRequest(http.MethodGet, tt.url, nil))
+			homeHandler(store, discard)(rec, httptest.NewRequest(http.MethodGet, tt.url, nil))
 
 			body := rec.Body.String()
 			for _, s := range tt.wantIn {
@@ -508,7 +516,7 @@ func Test_homeHandler_Search(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
 			rec := httptest.NewRecorder()
 
-			homeHandler(store, &fakePublisher{}, discard)(rec, req)
+			homeHandler(store, discard)(rec, req)
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -539,7 +547,7 @@ func Test_homeHandler_SearchPastEnd(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?q=buy&page=5", nil)
 	rec := httptest.NewRecorder()
 
-	homeHandler(store, &fakePublisher{}, discard)(rec, req)
+	homeHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -594,7 +602,7 @@ func Test_homeHandler_NoPageNavForOnePage(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	homeHandler(store, &fakePublisher{}, discard)(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	homeHandler(store, discard)(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	if strings.Contains(rec.Body.String(), "<nav") {
 		t.Errorf("rendered page navigation for a single page")
@@ -612,5 +620,93 @@ func Test_NewHandler_NoMetrics(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("public /metrics status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+// A GET must never change data: crawlers and link previews follow every link
+// they find. Before this was enforced, bots deleted tasks through GET links.
+// Going through NewHandler tests the route table, not just the handlers.
+func Test_NewHandler_GetChangesNothing(t *testing.T) {
+	store := newFakeStore()
+	id := uuid.Must(uuid.NewV7())
+	if err := store.Create(id, "Buy", "Milk"); err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	pub := &fakePublisher{}
+	h := NewHandler(store, pub, discard, prometheus.NewRegistry())
+
+	for _, target := range []string{
+		"/delete/?id=" + id.String(),
+		"/?ftitle=Spam&fdescription=Bot",
+		"/edit/?id=" + id.String() + "&ftitle=Sell&fdescription=Bread",
+	} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+	}
+
+	tasks, err := store.List("", 100, 0)
+	if err != nil {
+		t.Fatalf("List returned error: %v", err)
+	}
+	want := []task.Task{{ID: id, Title: "Buy", Description: "Milk"}}
+	if !slices.Equal(tasks, want) {
+		t.Errorf("after GETs, store has %v, want %v", tasks, want)
+	}
+	if len(pub.events) != 0 {
+		t.Errorf("GETs published %d events, want 0", len(pub.events))
+	}
+}
+
+func Test_NewHandler_PostForms(t *testing.T) {
+	store := newFakeStore()
+	h := NewHandler(store, &fakePublisher{}, discard, prometheus.NewRegistry())
+
+	post := func(target string, form url.Values) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, postForm(target, form))
+		return rec.Code
+	}
+
+	if code := post("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}}); code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want %d", code, http.StatusSeeOther)
+	}
+	id := store.tasks[0].ID
+	if code := post("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}}); code != http.StatusSeeOther {
+		t.Errorf("update status = %d, want %d", code, http.StatusSeeOther)
+	}
+	if got := store.tasks[0].Title; got != "Sell" {
+		t.Errorf("after update, title = %q, want %q", got, "Sell")
+	}
+	if code := post("/delete/", url.Values{"id": {id.String()}}); code != http.StatusSeeOther {
+		t.Errorf("delete status = %d, want %d", code, http.StatusSeeOther)
+	}
+	if len(store.tasks) != 0 {
+		t.Errorf("after delete, store has %v, want none", store.tasks)
+	}
+}
+
+func Test_createHandler_BadForms(t *testing.T) {
+	tests := []struct {
+		name string
+		form url.Values
+		want int
+	}{
+		{"missing title", url.Values{"fdescription": {"Milk"}}, http.StatusBadRequest},
+		{"too large", url.Values{"ftitle": {strings.Repeat("a", maxFormBytes)}}, http.StatusRequestEntityTooLarge},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeStore()
+			rec := httptest.NewRecorder()
+
+			createHandler(store, &fakePublisher{}, discard)(rec, postForm("/", tt.form))
+
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d", rec.Code, tt.want)
+			}
+			if len(store.tasks) != 0 {
+				t.Errorf("store has %v, want none", store.tasks)
+			}
+		})
 	}
 }

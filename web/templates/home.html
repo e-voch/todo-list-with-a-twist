@@ -21,7 +21,10 @@
             <li>
                 <span>{{ .Title }} : {{ .Description }}</span>
                 <a href="/edit/?id={{.ID}}">Edit</a>
-                <a href="/delete/?id={{.ID}}">Delete</a>
+                <form class="delete" method="POST" action="/delete/">
+                    <input type="hidden" name="id" value="{{.ID}}">
+                    <button type="submit">Delete</button>
+                </form>
                 {{ if .RecommendedSteps }}
                 <p class="steps">{{ .RecommendedSteps }}</p>
                 {{ else }}
@@ -47,7 +50,7 @@
 
     <section>
         <h2>Create Task</h2>
-        <form method="GET">
+        <form method="POST" action="/">
             <div>
                 <label for="ftitle"> Title: </label>
                 <input type="text" id="ftitle" name="ftitle" required>

@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -44,6 +45,11 @@ func measureRequests(next http.Handler, m *httpMetrics) http.Handler {
 		// path: raw paths are endless (every 404 is new), and each distinct
 		// label value is a separate series Prometheus has to store.
 		route := r.Pattern
+		// "POST /edit/" becomes "/edit/": the method has its own label, and
+		// the route values stay the same as before routes had methods.
+		if _, path, ok := strings.Cut(route, " "); ok {
+			route = path
+		}
 		if route == "" {
 			route = "unmatched" // rejected before reaching the mux, e.g. URL too long
 		}

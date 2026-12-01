@@ -35,8 +35,8 @@ func TestHomePage(t *testing.T) {
 
 func createTask(t *testing.T, title string) string {
 	t.Helper()
-	q := url.Values{"ftitle": {title}, "fdescription": {"some description"}}
-	resp, err := http.Get(baseURL + "/?" + q.Encode())
+	// PostForm follows the 303 back to the home page, hence the 200 below.
+	resp, err := http.PostForm(baseURL+"/", url.Values{"ftitle": {title}, "fdescription": {"some description"}})
 
 	if err != nil {
 		t.Fatalf("create task: %v", err)
@@ -113,7 +113,17 @@ func TestDeleteTask(t *testing.T) {
 	body := createTask(t, title)
 	id := findTaskID(t, body, title)
 
+	// A GET must not delete: crawlers follow links. It falls through to the 404.
 	resp, err := http.Get(baseURL + "/delete/?id=" + id)
+	if err != nil {
+		t.Fatalf("GET delete: %v", err)
+	}
+	closeBody(resp)
+	if !listed(searchPage(t, title), title) {
+		t.Fatalf("a GET to /delete/ deleted task %q", title)
+	}
+
+	resp, err = http.PostForm(baseURL+"/delete/", url.Values{"id": {id}})
 	if err != nil {
 		t.Fatalf("delete task: %v", err)
 	}
@@ -130,8 +140,8 @@ func TestEditTask(t *testing.T) {
 	id := findTaskID(t, body, title)
 
 	newTitle := fmt.Sprintf("edited-%d", time.Now().UnixNano())
-	q := url.Values{"id": {id}, "ftitle": {newTitle}, "fdescription": {"edited description"}}
-	resp, err := http.Get(baseURL + "/edit/?" + q.Encode())
+	form := url.Values{"id": {id}, "ftitle": {newTitle}, "fdescription": {"edited description"}}
+	resp, err := http.PostForm(baseURL+"/edit/", form)
 	if err != nil {
 		t.Fatalf("edit task: %v", err)
 	}
@@ -153,7 +163,7 @@ func TestRecommendedSteps(t *testing.T) {
 	id := findTaskID(t, body, title)
 
 	// "steps pending" is the placeholder; a bare "steps" class means the worker filled it in.
-	done := regexp.MustCompile(regexp.QuoteMeta(id) + `">Delete</a>\s*<p class="steps">`)
+	done := regexp.MustCompile(regexp.QuoteMeta(id) + `">\s*<button type="submit">Delete</button>\s*</form>\s*<p class="steps">`)
 
 	// Longer than Kafka's default 45s session timeout: if a previous worker died
 	// without leaving the group, the new one isn't assigned the partition until then.

@@ -123,12 +123,25 @@ li a[href^="/edit/"]:hover {
 	background: rgba(79, 70, 229, 0.18);
 }
 
-li a[href^="/delete/"] {
+/* Delete is a one-button POST form, styled like the Edit link next to it. */
+form.delete {
+	margin: 0;
+}
+
+form.delete button {
+	font: inherit;
+	font-size: 0.85rem;
+	font-weight: 600;
+	padding: 0.35rem 0.7rem;
+	border: none;
+	border-radius: 6px;
+	white-space: nowrap;
+	cursor: pointer;
 	color: var(--danger);
 	background: rgba(220, 38, 38, 0.1);
 }
 
-li a[href^="/delete/"]:hover {
+form.delete button:hover {
 	background: rgba(220, 38, 38, 0.18);
 }
 
