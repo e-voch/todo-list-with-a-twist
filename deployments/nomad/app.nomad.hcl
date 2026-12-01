@@ -6,6 +6,13 @@
 # which Patroni registers), so a member that moves needs no config change or
 # reload. Every 2 s it asks each member's Patroni API (static port 8008) which
 # role it has, so after a failover :5000 follows the new leader.
+#
+# It does the same for Redis (:6379) and Kafka (:9092). The app connects to
+# this sidecar, whose address Nomad always knows, instead of reading Redis's and
+# Kafka's addresses from Consul in its env template. When those lookups lived
+# in the template, Kafka moving re-rendered it, which restarted every app copy
+# at once, and while Kafka was gone the template rendered no KAFKA_BROKERS at
+# all, so the copies failed to start (seen in the 2026-12-01 server-loss test).
 locals {
   haproxy_cfg = <<EOF
 global
@@ -59,6 +66,20 @@ backend replicas
   http-check send meth GET uri /replica # 200 only on a healthy, streaming replica
   http-check expect status 200
   server-template pg 3 _postgres-ha._tcp.service.consul resolvers consul resolve-prefer ipv4 init-addr none check port 8008
+
+# :6379, Redis, and :9092, Kafka: one copy of each, so one slot each. The
+# check is a plain TCP connect. For Kafka, only the first connection comes
+# through here: Kafka then tells the client its real address, and the client
+# connects to that directly. When Kafka comes back on a new port, the client
+# asks again through here and learns the new address. "listen" is a frontend
+# and backend in one, enough when there is a single place to send to.
+listen redis
+  bind :6379
+  server-template redis 1 _redis._tcp.service.consul resolvers consul resolve-prefer ipv4 init-addr none check
+
+listen kafka
+  bind :9092
+  server-template kafka 1 _kafka._tcp.service.consul resolvers consul resolve-prefer ipv4 init-addr none check
 EOF
 }
 
@@ -127,6 +148,13 @@ job "app" {
       port "pg_ro" {
         to = 5001
       }
+      # HAProxy again: Redis and Kafka.
+      port "redis" {
+        to = 6379
+      }
+      port "kafka" {
+        to = 9092
+      }
     }
 
     service {
@@ -142,6 +170,19 @@ job "app" {
       check {
         type     = "tcp"
         interval = "10s"
+        timeout  = "2s"
+      }
+      # This copy's HAProxy sidecar. Without it the app reaches no database,
+      # cache or queue, yet its own port stays open, so Traefik would keep
+      # sending it users. With both checks the copy is healthy only when both
+      # pass. It checks the sidecar, not the database behind it: during a
+      # failover every copy would fail a database check at once, leaving
+      # Traefik no copy to send anyone to.
+      check {
+        name     = "haproxy"
+        type     = "tcp"
+        port     = "pg_rw"
+        interval = "5s"
         timeout  = "2s"
       }
     }
@@ -197,7 +238,7 @@ EOF
       driver = "docker"
       config {
         image = "haproxy:3.2.27"
-        ports = ["pg_rw", "pg_ro"]
+        ports = ["pg_rw", "pg_ro", "redis", "kafka"]
         # The image's entrypoint adds -W (master-worker), which makes SIGUSR2
         # reload the config without dropping open connections.
         args = ["-f", "/local/haproxy.cfg"]
@@ -222,17 +263,21 @@ EOF
         image = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.3"
         ports = ["http", "metrics"]
         cpu_hard_limit = true
-        args = ["-brokers", "${KAFKA_BROKERS}"]
+        # Kafka through the HAProxy sidecar. Nomad always sets NOMAD_ADDR_kafka,
+        # so this can never be empty.
+        args = ["-brokers", "${NOMAD_ADDR_kafka}"]
       }
 
+      # Every address here is this group's own HAProxy, so nothing in it
+      # changes when a backing service moves, and the app is never restarted
+      # for it.
       template {
         destination = "local/env"
         env         = true
         data        = <<EOF
 DATABASE_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_rw" }}/todo?sslmode=disable
 DATABASE_READ_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_ro" }}/todo?sslmode=disable
-{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
-{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
+REDIS_ADDR={{ env "NOMAD_ADDR_redis" }}
 EOF
       }
 
@@ -260,6 +305,12 @@ EOF
       port "pg_ro" {
         to = 5001
       }
+      port "redis" {
+        to = 6379
+      }
+      port "kafka" {
+        to = 9092
+      }
     }
 
     # The worker serves no web pages, only /metrics for Prometheus.
@@ -274,6 +325,14 @@ EOF
         interval = "10s"
         timeout  = "2s"
       }
+      # This copy's HAProxy sidecar, as in the app group.
+      check {
+        name     = "haproxy"
+        type     = "tcp"
+        port     = "pg_rw"
+        interval = "5s"
+        timeout  = "2s"
+      }
     }
 
     # Same as the app group's haproxy task.
@@ -286,7 +345,7 @@ EOF
       driver = "docker"
       config {
         image = "haproxy:3.2.27"
-        ports = ["pg_rw", "pg_ro"]
+        ports = ["pg_rw", "pg_ro", "redis", "kafka"]
         args  = ["-f", "/local/haproxy.cfg"]
       }
 
@@ -308,17 +367,17 @@ EOF
       config {
         image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.3"
         entrypoint = ["./worker"]
-        args       = ["-brokers", "${KAFKA_BROKERS}"]
+        args       = ["-brokers", "${NOMAD_ADDR_kafka}"] # through HAProxy, as in the app
         ports      = ["metrics"]
       }
 
+      # Only this group's own HAProxy, as in the app's template.
       template {
         destination = "local/env"
         env         = true
         data        = <<EOF
 DATABASE_URL=postgres://todo:todo@{{ env "NOMAD_ADDR_pg_rw" }}/todo?sslmode=disable
-{{ range service "redis" }}REDIS_ADDR={{ .Address }}:{{ .Port }}{{ end }}
-{{ range service "kafka" }}KAFKA_BROKERS={{ .Address }}:{{ .Port }}{{ end }}
+REDIS_ADDR={{ env "NOMAD_ADDR_redis" }}
 EOF
       }
 
