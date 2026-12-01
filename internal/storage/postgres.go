@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"todo/internal/task"
 
 	"github.com/google/uuid"
@@ -20,6 +21,10 @@ var ErrNotFound = errors.New("task not found")
 // maxConns × the most app instances (the scaling max) under Postgres's
 // max_connections (100).
 const maxConns = 10
+
+// connMaxLifetime is how long a pooled connection is reused before it is
+// closed and replaced (see openPool).
+const connMaxLifetime = 5 * time.Minute
 
 type PostgresStore struct {
 	db     *sql.DB // primary: every write, and Get
@@ -63,6 +68,11 @@ func openPool(url string) (*sql.DB, error) {
 	// Keep the connections open between requests instead of reconnecting;
 	// the default keeps only 2 idle.
 	db.SetMaxIdleConns(maxConns)
+	// HAProxy picks a Postgres member only when a connection opens, so a
+	// connection stays on its member for as long as it lives. Replacing each
+	// one every few minutes spreads reads onto a replica that was added or
+	// came back, instead of leaving them all on the leader for days.
+	db.SetConnMaxLifetime(connMaxLifetime)
 	return db, nil
 }
 

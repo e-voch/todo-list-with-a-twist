@@ -146,6 +146,26 @@ func Test_deleteHandler(t *testing.T) {
 	}
 }
 
+// Deleting a task that is already gone (a stale tab, a second click) is what
+// the user wanted, so it redirects home like a normal delete, not a 500.
+func Test_deleteHandler_AlreadyDeleted(t *testing.T) {
+	pub := &fakePublisher{}
+	req := postForm("/delete/", url.Values{"id": {uuid.Must(uuid.NewV7()).String()}})
+	rec := httptest.NewRecorder()
+
+	deleteHandler(newFakeStore(), pub, discard)(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/" {
+		t.Errorf("redirect = %q, want %q", loc, "/")
+	}
+	if len(pub.events) != 0 {
+		t.Errorf("published %d events for an already deleted task, want 0", len(pub.events))
+	}
+}
+
 func Test_deleteHandler_InvalidID(t *testing.T) {
 	pub := &fakePublisher{}
 	req := postForm("/delete/", url.Values{"id": {"abc"}})
