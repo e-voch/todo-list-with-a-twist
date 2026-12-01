@@ -253,7 +253,16 @@ func deleteHandler(store task.Store, pub Publisher, logger *slog.Logger) http.Ha
 			return
 		}
 
-		if err := store.Delete(id); err != nil {
+		err := store.Delete(id)
+		if errors.Is(err, storage.ErrNotFound) {
+			// Already gone: a stale tab or a second click. The user wanted it
+			// deleted, and it is, so this is not an error. No event: the
+			// delete that removed it published one.
+			logger.Info("task already deleted", "task_id", id)
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if err != nil {
 			logger.Error("delete failed", "task_id", id, "err", err)
 			http.Error(w, "could not delete task", http.StatusInternalServerError)
 			return
