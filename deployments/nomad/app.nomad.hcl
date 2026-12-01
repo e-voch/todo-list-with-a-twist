@@ -169,7 +169,7 @@ job "app" {
 
       driver = "docker"
       config {
-        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.10.0"
+        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.0"
         entrypoint = ["./migrate"]
         args       = ["up"]
       }
@@ -219,7 +219,7 @@ EOF
     task "app" {
       driver = "docker"
       config {
-        image = "ghcr.io/e-voch/todo-list-with-a-twist:1.10.0"
+        image = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.0"
         ports = ["http", "metrics"]
         cpu_hard_limit = true
         args = ["-brokers", "${KAFKA_BROKERS}"]
@@ -306,7 +306,7 @@ EOF
     task "worker" {
       driver = "docker"
       config {
-        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.10.0"
+        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.0"
         entrypoint = ["./worker"]
         args       = ["-brokers", "${KAFKA_BROKERS}"]
         ports      = ["metrics"]
