@@ -14,7 +14,15 @@ job "kafka" {
     }
 
     network {
-      port "kafka" { to = 9092 }
+      # A static port, so Kafka's address never changes: the kafkadata volume
+      # already keeps it on one node. Clients learn that address from Kafka
+      # itself (KAFKA_ADVERTISED_LISTENERS below) and keep it. With a dynamic
+      # port, a new allocation got a new port, and the worker's consumer kept
+      # calling the old one until restarted (seen 2026-12-01).
+      port "kafka" {
+        static = 9092
+        to     = 9092
+      }
     }
 
     service {
