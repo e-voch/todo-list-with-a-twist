@@ -29,6 +29,11 @@ const pageSize = 10
 // maxURLLength is the longest request target (path plus query) the server accepts.
 const maxURLLength = 128
 
+// maxFormBytes is the largest form body a POST may send. The URL limit used
+// to cap titles and descriptions when forms were GETs; this replaces it. It is
+// in bytes after URL-encoding, so it leaves room for non-ASCII text.
+const maxFormBytes = 4096
+
 // Publisher sends task events to the queue. *queue.Producer satisfies it.
 type Publisher interface {
 	Publish(e task.EventMessage) error
@@ -87,41 +92,82 @@ func NewHandler(store task.Store, pub Publisher, logger *slog.Logger, reg promet
 	mux := http.NewServeMux()
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
 	mux.HandleFunc("/favicon.ico", faviconHandler)
-	mux.HandleFunc("/delete/", deleteHandler(store, pub, logger))
-	mux.HandleFunc("/edit/", editHandler(store, pub, logger))
-	mux.HandleFunc("/{$}", homeHandler(store, pub, logger))
+	// Anything that changes data is POST only. A GET must be safe to repeat:
+	// crawlers and link previews follow every link they see, and a GET delete
+	// link let them delete tasks. A GET to a POST-only path falls through to
+	// the catch-all and gets a 404.
+	mux.HandleFunc("POST /delete/", deleteHandler(store, pub, logger))
+	mux.HandleFunc("GET /edit/", editFormHandler(store, logger))
+	mux.HandleFunc("POST /edit/", updateHandler(store, pub, logger))
+	mux.HandleFunc("GET /{$}", homeHandler(store, logger))
+	mux.HandleFunc("POST /{$}", createHandler(store, pub, logger))
 	mux.HandleFunc("/", notFoundHandler)
 	// The middleware sits outside limitURLLength, so the requests it rejects
 	// are logged and counted too.
 	return measureRequests(logRequests(limitURLLength(mux, logger), logger), metrics)
 }
 
-func homeHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		title := r.FormValue("ftitle")
-		description := r.FormValue("fdescription")
+// readForm parses a POST body of at most maxFormBytes. On failure it has
+// already written the error response, and the caller just returns.
+func readForm(w http.ResponseWriter, r *http.Request, logger *slog.Logger) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			logger.Warn("form too large", "err", err)
+			http.Error(w, "form too large", http.StatusRequestEntityTooLarge)
+			return false
+		}
+		logger.Warn("bad form", "err", err)
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
 
-		if title != "" {
-			id, err := uuid.NewV7()
-			if err != nil {
-				logger.Error("generate id failed", "err", err)
-				http.Error(w, "could not create task", http.StatusInternalServerError)
-				return
-			}
-			if err := store.Create(id, title, description); err != nil {
-				logger.Error("create failed", "err", err)
-				http.Error(w, "could not create task", http.StatusInternalServerError)
-				return
-			}
-			logger.Info("task created", "task_id", id)
-			publish(pub, logger, task.EventMessage{
-				Type: task.EventCreated,
-				Task: task.Task{ID: id, Title: title, Description: description},
-			})
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+// readTask reads the id-less task fields from a parsed form. The page's
+// inputs are required, so a missing title is a hand-made request.
+func readTask(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (title, description string, ok bool) {
+	title = r.PostFormValue("ftitle")
+	if title == "" {
+		logger.Warn("missing title")
+		http.Error(w, "title is required", http.StatusBadRequest)
+		return "", "", false
+	}
+	return title, r.PostFormValue("fdescription"), true
+}
+
+func createHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !readForm(w, r, logger) {
+			return
+		}
+		title, description, ok := readTask(w, r, logger)
+		if !ok {
 			return
 		}
 
+		id, err := uuid.NewV7()
+		if err != nil {
+			logger.Error("generate id failed", "err", err)
+			http.Error(w, "could not create task", http.StatusInternalServerError)
+			return
+		}
+		if err := store.Create(id, title, description); err != nil {
+			logger.Error("create failed", "err", err)
+			http.Error(w, "could not create task", http.StatusInternalServerError)
+			return
+		}
+		logger.Info("task created", "task_id", id)
+		publish(pub, logger, task.EventMessage{
+			Type: task.EventCreated,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}
+
+func homeHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		page, err := strconv.Atoi(r.URL.Query().Get("page"))
 		if err != nil || page < 1 {
@@ -185,15 +231,25 @@ func faviconHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// parseID reads the task id from the form or query. A malformed id is the
+// client's mistake, not a failure on our side: it goes back to the home page.
+func parseID(w http.ResponseWriter, r *http.Request, idStr string, logger *slog.Logger) (uuid.UUID, bool) {
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		logger.Warn("invalid task id", "task_id", idStr, "err", err)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return uuid.UUID{}, false
+	}
+	return id, true
+}
+
 func deleteHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := r.FormValue("id")
-
-		id, err := uuid.Parse(idStr)
-		if err != nil {
-			// A malformed link from the client, not a failure on our side.
-			logger.Warn("invalid task id", "task_id", idStr, "err", err)
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+		if !readForm(w, r, logger) {
+			return
+		}
+		id, ok := parseID(w, r, r.PostFormValue("id"), logger)
+		if !ok {
 			return
 		}
 
@@ -208,33 +264,38 @@ func deleteHandler(store task.Store, pub Publisher, logger *slog.Logger) http.Ha
 	}
 }
 
-func editHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
+func updateHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := r.FormValue("id")
-
-		id, err := uuid.Parse(idStr)
-		if err != nil {
-			// A malformed link from the client, not a failure on our side.
-			logger.Warn("invalid task id", "task_id", idStr, "err", err)
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+		if !readForm(w, r, logger) {
+			return
+		}
+		id, ok := parseID(w, r, r.PostFormValue("id"), logger)
+		if !ok {
+			return
+		}
+		title, description, ok := readTask(w, r, logger)
+		if !ok {
 			return
 		}
 
-		title := r.FormValue("ftitle")
-		description := r.FormValue("fdescription")
+		if err := store.Update(id, title, description); err != nil {
+			logger.Error("update failed", "task_id", id, "err", err)
+			http.Error(w, "could not update task", http.StatusInternalServerError)
+			return
+		}
+		logger.Info("task updated", "task_id", id)
+		publish(pub, logger, task.EventMessage{
+			Type: task.EventEdited,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}
 
-		if title != "" {
-			if err := store.Update(id, title, description); err != nil {
-				logger.Error("update failed", "task_id", id, "err", err)
-				http.Error(w, "could not update task", http.StatusInternalServerError)
-				return
-			}
-			logger.Info("task updated", "task_id", id)
-			publish(pub, logger, task.EventMessage{
-				Type: task.EventEdited,
-				Task: task.Task{ID: id, Title: title, Description: description},
-			})
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+func editFormHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseID(w, r, r.URL.Query().Get("id"), logger)
+		if !ok {
 			return
 		}
 
