@@ -171,13 +171,12 @@ SQL
 EOF
       }
 
-      # Memory matches the old primary (postgres.nomad.hcl): it is a hard limit,
-      # and 256 MiB got Postgres OOM killed under ~100 connections. CPU is only
-      # a placement reservation; 600 MHz is about what the old primary measured
-      # at 450 req/s, and is what fits next to it on Private-Nomad-3. Raise to
-      # its 1500 MHz once the old postgres job stops.
+      # Memory matches the old primary: it is a hard limit, and 256 MiB got
+      # Postgres OOM killed under ~100 connections. CPU is only a placement
+      # reservation; 1500 MHz is what the old primary reserved, so the leader
+      # has room under load (600 MHz while the old postgres job still ran).
       resources {
-        cpu    = 600
+        cpu    = 1500
         memory = 512
       }
     }
