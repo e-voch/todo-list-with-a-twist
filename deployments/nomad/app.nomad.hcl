@@ -166,6 +166,12 @@ job "app" {
         "traefik.enable=true",
         "traefik.http.routers.todo.rule=PathPrefix(`/`)",
         "traefik.http.routers.todo.entrypoints=web",
+        # If a copy can't be reached (e.g. its server just died and Consul
+        # hasn't noticed yet), send the request to another copy once.
+        # Traefik retries only when the copy doesn't answer at all; the rare
+        # catch is a copy that dies mid-request, where a write could run twice.
+        "traefik.http.middlewares.todo-retry.retry.attempts=2",
+        "traefik.http.routers.todo.middlewares=todo-retry",
       ]
       check {
         type     = "tcp"
