@@ -22,6 +22,12 @@ server {
   enabled          = true
   bootstrap_expect = 3
 
+  # How long the leader waits past a missed heartbeat before marking a
+  # client down. Default 10s was too short: when a server dies, its clients
+  # need time to switch to another server, and Nomad-3 got marked down
+  # (and all its jobs replaced) in the 2026-12-01 server-loss test.
+  heartbeat_grace  = "30s"
+
   server_join {
     retry_join = ["10.0.0.3", "10.0.0.4", "10.0.0.5"]
   }
