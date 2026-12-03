@@ -56,6 +56,15 @@ job "traefik" {
           # Only route services that opt in with a traefik.enable=true tag,
           # so Postgres, Grafana and the rest are never exposed by accident.
           "--providers.consulcatalog.exposedByDefault=false",
+          # Get changes from Consul as they happen, instead of polling every
+          # 15 s (the default). A dead app copy leaves Traefik as soon as
+          # Consul knows it is gone.
+          "--providers.consulcatalog.watch=true",
+          # Give up connecting to an app copy after 1 s (default 30 s). A
+          # powered-off server never refuses a connection, it just doesn't
+          # answer; with this, the retry middleware on the todo router
+          # (app.nomad.hcl) quickly tries another copy instead.
+          "--serversTransport.forwardingTimeouts.dialTimeout=1s",
         ]
       }
 
