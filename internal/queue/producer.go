@@ -3,6 +3,7 @@ package queue
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 
@@ -14,8 +15,17 @@ type Producer struct {
 	topic string
 }
 
+// deliveryTimeout is how long Publish keeps trying before it gives up. The
+// default is 5 minutes. The outbox relay retries anything that failed, so a
+// short limit only means a Kafka outage is noticed sooner, not that events are
+// lost.
+const deliveryTimeout = 10 * time.Second
+
 func NewProducer(brokers, topic string) (*Producer, error) {
-	kp, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": brokers})
+	kp, err := kafka.NewProducer(&kafka.ConfigMap{
+		"bootstrap.servers":  brokers,
+		"message.timeout.ms": int(deliveryTimeout.Milliseconds()),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create producer: %w", err)
 	}

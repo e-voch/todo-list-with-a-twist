@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,7 +11,7 @@ import (
 	"todo/internal/task"
 
 	"github.com/google/uuid"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 var ErrNotFound = errors.New("task not found")
@@ -155,20 +157,44 @@ func (p *PostgresStore) Get(id uuid.UUID) (task.Task, error) {
 	return t, nil
 }
 
+// Create stores a new task under id and records its "created" event in the
+// outbox, in one transaction. If the id already exists it does nothing, and
+// records no event.
 func (p *PostgresStore) Create(id uuid.UUID, title, description string) error {
-	_, err := p.db.Exec(`INSERT INTO tasks (uuid, title, description) VALUES ($1, $2, $3) ON CONFLICT (uuid) DO NOTHING`, id, title, description)
-	if err != nil {
-		return fmt.Errorf("create task %s: %w", id, err)
-	}
-	return nil
+	return p.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO tasks (uuid, title, description) VALUES ($1, $2, $3) ON CONFLICT (uuid) DO NOTHING`, id, title, description)
+		if err != nil {
+			return fmt.Errorf("create task %s: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("rows affected: %w", err)
+		}
+		if n == 0 {
+			return nil // already there: nothing new happened
+		}
+		return addEvent(tx, task.EventMessage{
+			Type: task.EventCreated,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
+	})
 }
 
+// Update changes a task and records its "edited" event, in one transaction.
 func (p *PostgresStore) Update(id uuid.UUID, title, description string) error {
-	res, err := p.db.Exec(`UPDATE tasks SET title = $2, description = $3, recommended_steps = NULL WHERE uuid = $1`, id, title, description)
-	if err != nil {
-		return fmt.Errorf("update task %s: %w", id, err)
-	}
-	return checkFound(res, id)
+	return p.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE tasks SET title = $2, description = $3, recommended_steps = NULL WHERE uuid = $1`, id, title, description)
+		if err != nil {
+			return fmt.Errorf("update task %s: %w", id, err)
+		}
+		if err := checkFound(res, id); err != nil {
+			return err
+		}
+		return addEvent(tx, task.EventMessage{
+			Type: task.EventEdited,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
+	})
 }
 
 func (p *PostgresStore) SetRecommendedSteps(id uuid.UUID, steps string) error {
@@ -179,12 +205,117 @@ func (p *PostgresStore) SetRecommendedSteps(id uuid.UUID, steps string) error {
 	return checkFound(res, id)
 }
 
+// Delete removes a task and records its "deleted" event, in one transaction.
 func (p *PostgresStore) Delete(id uuid.UUID) error {
-	res, err := p.db.Exec(`DELETE FROM tasks WHERE uuid = $1`, id)
+	return p.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM tasks WHERE uuid = $1`, id)
+		if err != nil {
+			return fmt.Errorf("delete task %s: %w", id, err)
+		}
+		if err := checkFound(res, id); err != nil {
+			return err
+		}
+		return addEvent(tx, task.EventMessage{Type: task.EventDeleted, Task: task.Task{ID: id}})
+	})
+}
+
+// inTx runs fn in a transaction on the primary. It commits if fn returns nil
+// and rolls back otherwise, returning fn's error unchanged.
+func (p *PostgresStore) inTx(fn func(tx *sql.Tx) error) error {
+	tx, err := p.db.Begin()
 	if err != nil {
-		return fmt.Errorf("delete task %s: %w", id, err)
+		return fmt.Errorf("begin: %w", err)
 	}
-	return checkFound(res, id)
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// addEvent records e in the outbox as part of tx. The relay sends it later.
+func addEvent(tx *sql.Tx, e task.EventMessage) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("marshal event: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO outbox (event) VALUES ($1)`, b); err != nil {
+		return fmt.Errorf("add %s event for task %s: %w", e.Type, e.Task.ID, err)
+	}
+	return nil
+}
+
+// SendOutbox takes up to limit of the oldest waiting events and passes them
+// to send, oldest first. If send returns nil, the events are deleted; if it
+// fails, they stay and a later call tries again. It returns how many events
+// were sent.
+//
+// FOR UPDATE SKIP LOCKED lets every app copy run this at once: each locks the
+// rows it took, and the others skip those instead of waiting. A copy that dies
+// after send but before the commit leaves its rows to be sent again, so an
+// event can arrive twice but is never lost.
+func (p *PostgresStore) SendOutbox(ctx context.Context, limit int, send func([]task.EventMessage) error) (int, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after a commit
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, event FROM outbox ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`, limit)
+	if err != nil {
+		return 0, fmt.Errorf("select outbox: %w", err)
+	}
+	var (
+		ids    []int64
+		events []task.EventMessage
+	)
+	for rows.Next() {
+		var (
+			id  int64
+			raw []byte
+			e   task.EventMessage
+		)
+		if err := rows.Scan(&id, &raw); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("scan outbox: %w", err)
+		}
+		if err := json.Unmarshal(raw, &e); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("decode outbox row %d: %w", id, err)
+		}
+		ids = append(ids, id)
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("read outbox: %w", err)
+	}
+	if len(events) == 0 {
+		return 0, nil
+	}
+
+	if err := send(events); err != nil {
+		return 0, err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM outbox WHERE id = ANY($1)`, pq.Array(ids)); err != nil {
+		return 0, fmt.Errorf("delete sent events: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return len(events), nil
+}
+
+// OutboxPending returns how many events are waiting to be sent.
+func (p *PostgresStore) OutboxPending(ctx context.Context) (int, error) {
+	var n int
+	if err := p.db.QueryRowContext(ctx, `SELECT count(*) FROM outbox`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count outbox: %w", err)
+	}
+	return n, nil
 }
 
 func checkFound(res sql.Result, id uuid.UUID) error {
