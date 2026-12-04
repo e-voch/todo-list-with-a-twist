@@ -55,11 +55,10 @@ func Test_faviconHandler(t *testing.T) {
 
 func Test_createHandler(t *testing.T) {
 	store := newFakeStore()
-	pub := &fakePublisher{}
 	req := postForm("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}})
 	rec := httptest.NewRecorder()
 
-	createHandler(store, pub, discard)(rec, req)
+	createHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -68,27 +67,16 @@ func Test_createHandler(t *testing.T) {
 		t.Errorf("redirect = %q, want %q", loc, "/")
 	}
 
-	if len(pub.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(pub.events))
+	if len(store.tasks) != 1 {
+		t.Fatalf("store has %d tasks, want 1", len(store.tasks))
 	}
-	got := pub.events[0]
-	if got.Task.ID.Version() != 7 {
-		t.Errorf("published task ID %s is version %d, want a UUIDv7", got.Task.ID, got.Task.ID.Version())
+	got := store.tasks[0]
+	if got.ID.Version() != 7 {
+		t.Errorf("task ID %s is version %d, want a UUIDv7", got.ID, got.ID.Version())
 	}
-	want := task.EventMessage{
-		Type: task.EventCreated,
-		Task: task.Task{ID: got.Task.ID, Title: "Buy", Description: "Milk"},
-	}
+	want := task.Task{ID: got.ID, Title: "Buy", Description: "Milk"}
 	if got != want {
-		t.Errorf("published event = %v, want %v", pub.events[0], want)
-	}
-
-	saved, err := store.Get(got.Task.ID)
-	if err != nil {
-		t.Fatalf("Get(%s) returned error: %v", got.Task.ID, err)
-	}
-	if saved != want.Task {
-		t.Errorf("saved task = %v, want %v", saved, want.Task)
+		t.Errorf("saved task = %v, want %v", got, want)
 	}
 }
 
@@ -120,25 +108,16 @@ func Test_deleteHandler(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
-	pub := &fakePublisher{}
 	req := postForm("/delete/", url.Values{"id": {id.String()}})
 	rec := httptest.NewRecorder()
 
-	deleteHandler(store, pub, discard)(rec, req)
+	deleteHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
 	if loc := rec.Header().Get("Location"); loc != "/" {
 		t.Errorf("redirect = %q, want %q", loc, "/")
-	}
-
-	if len(pub.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(pub.events))
-	}
-	want := task.EventMessage{Type: task.EventDeleted, Task: task.Task{ID: id}}
-	if pub.events[0] != want {
-		t.Errorf("published event = %v, want %v", pub.events[0], want)
 	}
 
 	if _, err := store.Get(id); err == nil {
@@ -149,38 +128,30 @@ func Test_deleteHandler(t *testing.T) {
 // Deleting a task that is already gone (a stale tab, a second click) is what
 // the user wanted, so it redirects home like a normal delete, not a 500.
 func Test_deleteHandler_AlreadyDeleted(t *testing.T) {
-	pub := &fakePublisher{}
 	req := postForm("/delete/", url.Values{"id": {uuid.Must(uuid.NewV7()).String()}})
 	rec := httptest.NewRecorder()
 
-	deleteHandler(newFakeStore(), pub, discard)(rec, req)
+	deleteHandler(newFakeStore(), discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
 	if loc := rec.Header().Get("Location"); loc != "/" {
 		t.Errorf("redirect = %q, want %q", loc, "/")
-	}
-	if len(pub.events) != 0 {
-		t.Errorf("published %d events for an already deleted task, want 0", len(pub.events))
 	}
 }
 
 func Test_deleteHandler_InvalidID(t *testing.T) {
-	pub := &fakePublisher{}
 	req := postForm("/delete/", url.Values{"id": {"abc"}})
 	rec := httptest.NewRecorder()
 
-	deleteHandler(newFakeStore(), pub, discard)(rec, req)
+	deleteHandler(newFakeStore(), discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
 	if loc := rec.Header().Get("Location"); loc != "/" {
 		t.Errorf("redirect = %q, want %q", loc, "/")
-	}
-	if len(pub.events) != 0 {
-		t.Errorf("published %d events for an invalid id, want 0", len(pub.events))
 	}
 }
 
@@ -230,11 +201,10 @@ func Test_updateHandler(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
-	pub := &fakePublisher{}
 	req := postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})
 	rec := httptest.NewRecorder()
 
-	updateHandler(store, pub, discard)(rec, req)
+	updateHandler(store, discard)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
@@ -243,23 +213,13 @@ func Test_updateHandler(t *testing.T) {
 		t.Errorf("redirect = %q, want %q", loc, "/")
 	}
 
-	if len(pub.events) != 1 {
-		t.Fatalf("published %d events, want 1", len(pub.events))
-	}
-	want := task.EventMessage{
-		Type: task.EventEdited,
-		Task: task.Task{ID: id, Title: "Sell", Description: "Bread"},
-	}
-	if pub.events[0] != want {
-		t.Errorf("published event = %v, want %v", pub.events[0], want)
-	}
-
 	got, err := store.Get(id)
 	if err != nil {
 		t.Fatalf("Get returned error: %v", err)
 	}
-	if got != want.Task {
-		t.Errorf("after edit, Get(%s) = %v, want %v", id, got, want.Task)
+	want := task.Task{ID: id, Title: "Sell", Description: "Bread"}
+	if got != want {
+		t.Errorf("after edit, Get(%s) = %v, want %v", id, got, want)
 	}
 }
 
@@ -347,35 +307,17 @@ func (failingStore) List(query string, limit, offset int) ([]task.Task, error) {
 }
 func (failingStore) Count(query string) (int, error) { return 0, errStoreDown }
 
-// fakePublisher records published events instead of sending them to Kafka.
-type fakePublisher struct {
-	events []task.EventMessage
-}
-
-func (p *fakePublisher) Publish(e task.EventMessage) error {
-	p.events = append(p.events, e)
-	return nil
-}
-
-// failingPublisher is a Publisher that always fails, like a Kafka outage.
-type failingPublisher struct{}
-
-var errQueueDown = errors.New("queue down")
-
-func (failingPublisher) Publish(e task.EventMessage) error { return errQueueDown }
-
 func Test_handlers_StoreError(t *testing.T) {
 	id := uuid.Must(uuid.NewV7())
-	pub := &fakePublisher{}
 	tests := []struct {
 		name    string
 		handler http.HandlerFunc
 		req     *http.Request
 	}{
-		{"create", createHandler(failingStore{}, pub, discard), postForm("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}})},
+		{"create", createHandler(failingStore{}, discard), postForm("/", url.Values{"ftitle": {"Buy"}, "fdescription": {"Milk"}})},
 		{"home list", homeHandler(failingStore{}, discard), httptest.NewRequest(http.MethodGet, "/", nil)},
-		{"delete", deleteHandler(failingStore{}, pub, discard), postForm("/delete/", url.Values{"id": {id.String()}})},
-		{"update", updateHandler(failingStore{}, pub, discard), postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})},
+		{"delete", deleteHandler(failingStore{}, discard), postForm("/delete/", url.Values{"id": {id.String()}})},
+		{"update", updateHandler(failingStore{}, discard), postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})},
 		// A failing store is not a missing task: it must be a 500, not a 404.
 		{"edit form", editFormHandler(failingStore{}, discard), httptest.NewRequest(http.MethodGet, "/edit/?id="+id.String(), nil)},
 	}
@@ -393,51 +335,7 @@ func Test_handlers_StoreError(t *testing.T) {
 			if loc := rec.Header().Get("Location"); loc != "" {
 				t.Errorf("redirected to %q on store error, want no redirect", loc)
 			}
-			if len(pub.events) != 0 {
-				t.Errorf("published %d events after a failed write, want 0", len(pub.events))
-			}
 		})
-	}
-}
-
-// A publish failure must not fail the request: the task is already saved.
-func Test_handlers_PublishError(t *testing.T) {
-	store := newFakeStore()
-	id := uuid.Must(uuid.NewV7())
-	if err := store.Create(id, "Buy", "Milk"); err != nil {
-		t.Fatalf("Create returned error: %v", err)
-	}
-
-	tests := []struct {
-		name    string
-		handler http.HandlerFunc
-		req     *http.Request
-	}{
-		{"create", createHandler(store, failingPublisher{}, discard), postForm("/", url.Values{"ftitle": {"New"}, "fdescription": {"Task"}})},
-		{"update", updateHandler(store, failingPublisher{}, discard), postForm("/edit/", url.Values{"id": {id.String()}, "ftitle": {"Sell"}, "fdescription": {"Bread"}})},
-		{"delete", deleteHandler(store, failingPublisher{}, discard), postForm("/delete/", url.Values{"id": {id.String()}})},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := tt.req
-			rec := httptest.NewRecorder()
-
-			tt.handler(rec, req)
-
-			if rec.Code != http.StatusSeeOther {
-				t.Errorf("status = %d, want %d", rec.Code, http.StatusSeeOther)
-			}
-		})
-	}
-
-	// After create, edit and delete of the original, only the new task is left.
-	tasks, err := store.List("", 100, 0)
-	if err != nil {
-		t.Fatalf("List returned error: %v", err)
-	}
-	if len(tasks) != 1 || tasks[0].Title != "New" {
-		t.Errorf("store has %v, want only the task titled %q", tasks, "New")
 	}
 }
 
@@ -633,7 +531,7 @@ func Test_homeHandler_NoPageNavForOnePage(t *testing.T) {
 // the internet. Going through NewHandler also catches a broken route table,
 // since the mux panics if two routes use the same pattern.
 func Test_NewHandler_NoMetrics(t *testing.T) {
-	h := NewHandler(newFakeStore(), &fakePublisher{}, discard, prometheus.NewRegistry())
+	h := NewHandler(newFakeStore(), discard, prometheus.NewRegistry())
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -652,8 +550,7 @@ func Test_NewHandler_GetChangesNothing(t *testing.T) {
 	if err := store.Create(id, "Buy", "Milk"); err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
-	pub := &fakePublisher{}
-	h := NewHandler(store, pub, discard, prometheus.NewRegistry())
+	h := NewHandler(store, discard, prometheus.NewRegistry())
 
 	for _, target := range []string{
 		"/delete/?id=" + id.String(),
@@ -671,14 +568,11 @@ func Test_NewHandler_GetChangesNothing(t *testing.T) {
 	if !slices.Equal(tasks, want) {
 		t.Errorf("after GETs, store has %v, want %v", tasks, want)
 	}
-	if len(pub.events) != 0 {
-		t.Errorf("GETs published %d events, want 0", len(pub.events))
-	}
 }
 
 func Test_NewHandler_PostForms(t *testing.T) {
 	store := newFakeStore()
-	h := NewHandler(store, &fakePublisher{}, discard, prometheus.NewRegistry())
+	h := NewHandler(store, discard, prometheus.NewRegistry())
 
 	post := func(target string, form url.Values) int {
 		rec := httptest.NewRecorder()
@@ -719,7 +613,7 @@ func Test_createHandler_BadForms(t *testing.T) {
 			store := newFakeStore()
 			rec := httptest.NewRecorder()
 
-			createHandler(store, &fakePublisher{}, discard)(rec, postForm("/", tt.form))
+			createHandler(store, discard)(rec, postForm("/", tt.form))
 
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)

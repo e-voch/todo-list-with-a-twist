@@ -3,11 +3,13 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"todo/db/migrations"
 	"todo/internal/task"
@@ -85,7 +87,7 @@ func newTestStore(t *testing.T) *PostgresStore {
 		}
 	})
 
-	if _, err := store.db.Exec(`TRUNCATE tasks RESTART IDENTITY`); err != nil {
+	if _, err := store.db.Exec(`TRUNCATE tasks, outbox RESTART IDENTITY`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	return store
@@ -365,5 +367,183 @@ func Test_Postgres_List_Search(t *testing.T) {
 				t.Errorf("Count(%q) = %d, want %d", tt.query, n, len(tt.want))
 			}
 		})
+	}
+}
+
+// outboxEvents returns the events waiting in the outbox, oldest first.
+func outboxEvents(t *testing.T, store *PostgresStore) []task.EventMessage {
+	t.Helper()
+	rows, err := store.db.Query(`SELECT event FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var events []task.EventMessage
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan outbox: %v", err)
+		}
+		var e task.EventMessage
+		if err := json.Unmarshal(raw, &e); err != nil {
+			t.Fatalf("decode outbox event %s: %v", raw, err)
+		}
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+	return events
+}
+
+// Every successful write leaves its event in the outbox, in order.
+func Test_Postgres_Writes_RecordEvents(t *testing.T) {
+	store := newTestStore(t)
+	id := uuid.Must(uuid.NewV7())
+
+	if err := store.Create(id, "Buy", "Milk"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := store.Update(id, "Sell", "Bread"); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if err := store.Delete(id); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	want := []task.EventMessage{
+		{Type: task.EventCreated, Task: task.Task{ID: id, Title: "Buy", Description: "Milk"}},
+		{Type: task.EventEdited, Task: task.Task{ID: id, Title: "Sell", Description: "Bread"}},
+		{Type: task.EventDeleted, Task: task.Task{ID: id}},
+	}
+	if got := outboxEvents(t, store); !slices.Equal(got, want) {
+		t.Errorf("outbox = %v, want %v", got, want)
+	}
+}
+
+// A write that changed nothing records no event.
+func Test_Postgres_Writes_NoEventWhenNothingChanged(t *testing.T) {
+	store := newTestStore(t)
+	id := createTask(t, store, "Buy", "Milk")
+	if _, err := store.db.Exec(`TRUNCATE outbox`); err != nil {
+		t.Fatalf("truncate outbox: %v", err)
+	}
+
+	if err := store.Create(id, "Other", "Other"); err != nil {
+		t.Fatalf("second Create: %v", err)
+	}
+	if err := store.Update(uuid.New(), "Title", "Description"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Update of a missing task: want ErrNotFound, got %v", err)
+	}
+	if err := store.Delete(uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Delete of a missing task: want ErrNotFound, got %v", err)
+	}
+
+	if got := outboxEvents(t, store); len(got) != 0 {
+		t.Errorf("outbox = %v, want empty", got)
+	}
+}
+
+func Test_Postgres_SendOutbox(t *testing.T) {
+	store := newTestStore(t)
+	a := createTask(t, store, "a", "")
+	b := createTask(t, store, "b", "")
+	c := createTask(t, store, "c", "")
+	ctx := context.Background()
+
+	var sent []task.EventMessage
+	send := func(events []task.EventMessage) error {
+		sent = append(sent, events...)
+		return nil
+	}
+
+	// Two rounds of at most 2: oldest first, nothing sent twice.
+	if n, err := store.SendOutbox(ctx, 2, send); err != nil || n != 2 {
+		t.Fatalf("first SendOutbox = %d, %v; want 2, nil", n, err)
+	}
+	if n, err := store.SendOutbox(ctx, 2, send); err != nil || n != 1 {
+		t.Fatalf("second SendOutbox = %d, %v; want 1, nil", n, err)
+	}
+	if n, err := store.SendOutbox(ctx, 2, send); err != nil || n != 0 {
+		t.Fatalf("SendOutbox on an empty outbox = %d, %v; want 0, nil", n, err)
+	}
+
+	var ids []uuid.UUID
+	for _, e := range sent {
+		ids = append(ids, e.Task.ID)
+	}
+	if want := []uuid.UUID{a, b, c}; !slices.Equal(ids, want) {
+		t.Errorf("sent events for %v, want %v", ids, want)
+	}
+	if got := outboxEvents(t, store); len(got) != 0 {
+		t.Errorf("outbox after sending = %v, want empty", got)
+	}
+}
+
+// A failed send, like Kafka being down, keeps the events for the next try.
+func Test_Postgres_SendOutbox_SendFails(t *testing.T) {
+	store := newTestStore(t)
+	createTask(t, store, "a", "")
+	createTask(t, store, "b", "")
+	ctx := context.Background()
+
+	kafkaDown := errors.New("kafka down")
+	n, err := store.SendOutbox(ctx, 10, func([]task.EventMessage) error { return kafkaDown })
+	if !errors.Is(err, kafkaDown) || n != 0 {
+		t.Fatalf("SendOutbox = %d, %v; want 0, %v", n, err, kafkaDown)
+	}
+	if got := outboxEvents(t, store); len(got) != 2 {
+		t.Fatalf("outbox after a failed send has %d events, want 2", len(got))
+	}
+
+	pending, err := store.OutboxPending(ctx)
+	if err != nil || pending != 2 {
+		t.Errorf("OutboxPending = %d, %v; want 2, nil", pending, err)
+	}
+}
+
+// Two copies relaying at once take different events, and the second doesn't
+// wait for the first.
+func Test_Postgres_SendOutbox_SkipsLockedRows(t *testing.T) {
+	store := newTestStore(t)
+	a := createTask(t, store, "a", "")
+	b := createTask(t, store, "b", "")
+	ctx := context.Background()
+
+	inSend := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := store.SendOutbox(ctx, 1, func(events []task.EventMessage) error {
+			if events[0].Task.ID != a {
+				t.Errorf("first relay got task %s, want %s", events[0].Task.ID, a)
+			}
+			close(inSend)
+			<-release // hold the row lock, like a slow Kafka
+			return nil
+		})
+		firstDone <- err
+	}()
+	<-inSend
+
+	secondCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var got uuid.UUID
+	n, err := store.SendOutbox(secondCtx, 1, func(events []task.EventMessage) error {
+		got = events[0].Task.ID
+		return nil
+	})
+	close(release)
+	if err != nil || n != 1 {
+		t.Fatalf("second SendOutbox = %d, %v; want 1, nil", n, err)
+	}
+	if got != b {
+		t.Errorf("second relay got task %s, want %s (the row the first one hadn't locked)", got, b)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first SendOutbox: %v", err)
+	}
+	if left := outboxEvents(t, store); len(left) != 0 {
+		t.Errorf("outbox after both relays = %v, want empty", left)
 	}
 }
