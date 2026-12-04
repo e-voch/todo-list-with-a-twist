@@ -216,7 +216,7 @@ job "app" {
 
       driver = "docker"
       config {
-        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.3"
+        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.9"
         entrypoint = ["./migrate"]
         args       = ["up"]
       }
@@ -266,7 +266,7 @@ EOF
     task "app" {
       driver = "docker"
       config {
-        image = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.3"
+        image = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.9"
         ports = ["http", "metrics"]
         cpu_hard_limit = true
         # Kafka through the HAProxy sidecar. Nomad always sets NOMAD_ADDR_kafka,
@@ -371,7 +371,7 @@ EOF
     task "worker" {
       driver = "docker"
       config {
-        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.3"
+        image      = "ghcr.io/e-voch/todo-list-with-a-twist:1.11.9"
         entrypoint = ["./worker"]
         args       = ["-brokers", "${NOMAD_ADDR_kafka}"] # through HAProxy, as in the app
         ports      = ["metrics"]
