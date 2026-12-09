@@ -12,16 +12,17 @@ provider "hcloud" {
 }
 
 variable "hcloud_token" {
+  type      = string
   sensitive = true
 }
 
-resource "hcloud_server" "public-gateway" {
-  name        = "public-gateway"
+resource "hcloud_server" "public_gateway" {
+  name        = "Public-Gateway"
   image       = "ubuntu-26.04"
   server_type = "cx23"
-  location = "hel1"
-  public_net {
-    ipv4_enabled = true
-    ipv6_enabled = true
+  location    = "hel1"
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
