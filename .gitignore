@@ -3,3 +3,9 @@ out/
 *.db
 coverage.out
 .nomad-data/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
