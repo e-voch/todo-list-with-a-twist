@@ -1,7 +1,5 @@
-# __generated__ by Terraform
-# Please review these resources and move them into your main configuration files.
+# todo-prod-net: the private network every server and the load balancer use.
 
-# __generated__ by Terraform
 resource "hcloud_network" "private" {
   delete_protection        = false
   expose_routes_to_vswitch = false
@@ -12,4 +10,20 @@ resource "hcloud_network" "private" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "hcloud_network_subnet" "private" {
+  ip_range     = "10.0.0.0/24"
+  network_id   = 12807342
+  network_zone = "eu-central"
+  type         = "cloud"
+  vswitch_id   = null
+}
+
+# The private servers have no public IP: their internet traffic goes through
+# Public-Gateway (10.0.0.2), which passes it on.
+resource "hcloud_network_route" "internet_via_gateway" {
+  destination = "0.0.0.0/0"
+  gateway     = "10.0.0.2"
+  network_id  = 12807342
 }
