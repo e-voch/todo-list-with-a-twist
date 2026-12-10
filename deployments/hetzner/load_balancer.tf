@@ -34,6 +34,21 @@ resource "hcloud_primary_ip" "lb_ipv4" {
   }
 }
 
+# Its public IPv6 (2a01:4f9:c013:6d18::/64).
+resource "hcloud_primary_ip" "lb_ipv6" {
+  name              = "primary_ip-161741578"
+  type              = "ipv6"
+  assignee_type     = "load_balancer"
+  assignee_id       = 8210013
+  auto_delete       = false
+  delete_protection = true
+  labels            = {}
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # Port 80 goes to Traefik on port 8000.
 resource "hcloud_load_balancer_service" "web_http" {
   destination_port = 8000

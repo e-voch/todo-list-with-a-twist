@@ -30,6 +30,21 @@ resource "hcloud_primary_ip" "gateway_ipv4" {
   }
 }
 
+# Its public IPv6 (2a01:4f9:c014:61b::/64).
+resource "hcloud_primary_ip" "gateway_ipv6" {
+  name              = "primary_ip-160425809"
+  type              = "ipv6"
+  assignee_type     = "server"
+  assignee_id       = 174599950
+  auto_delete       = false
+  delete_protection = true
+  labels            = {}
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # Only ping and WireGuard may come in. SSH is reachable only through WireGuard.
 resource "hcloud_firewall" "gateway" {
   labels = {
