@@ -1,0 +1,77 @@
+#cloud-config
+# First-boot setup for a core server (Private-Nomad-1/2/3): Docker, plus Nomad
+# and Consul as servers. Terraform fills this in with templatefile() (see
+# nomad_servers.tf) and inserts the configs from deployments/core/, so those
+# files stay the only copy. It runs only when a server is created: Terraform
+# ignores changes to it on servers that already exist.
+#
+# Template rule: Terraform fills in every dollar sign followed by a brace, so a
+# shell variable in braces needs a second dollar sign in front (see Docker).
+
+write_files:
+  - path: /etc/systemd/network/05-private.network
+    content: |
+      [Match]
+      Name=en*
+
+      [Network]
+      DHCP=yes
+      Gateway=10.0.0.1
+
+  - path: /etc/systemd/resolved.conf.d/dns.conf
+    content: |
+      [Resolve]
+      DNS=185.12.64.1 185.12.64.2
+
+  # From deployments/core/.
+  - path: /etc/nomad.d/nomad.hcl
+    content: |
+      ${indent(6, nomad_hcl)}
+
+  - path: /etc/nomad.d/role.hcl
+    content: |
+      ${indent(6, role_hcl)}
+
+  - path: /etc/consul.d/consul.hcl
+    content: |
+      ${indent(6, consul_hcl)}
+
+runcmd:
+  - apt-get remove -y hc-utils
+  - systemctl restart systemd-networkd systemd-resolved
+  - until curl -sf https://apt.releases.hashicorp.com > /dev/null; do sleep 2; done
+
+  # Installing Docker
+  - apt-get update
+  - apt-get install -y ca-certificates curl
+  - install -m 0755 -d /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  - chmod a+r /etc/apt/keyrings/docker.asc
+  - |
+    cat > /etc/apt/sources.list.d/docker.sources <<EOF
+    Types: deb
+    URIs: https://download.docker.com/linux/ubuntu
+    Suites: $(. /etc/os-release && echo "$${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+    Components: stable
+    Architectures: $(dpkg --print-architecture)
+    Signed-By: /etc/apt/keyrings/docker.asc
+    EOF
+  - apt-get update
+  - apt-get install -y docker-ce docker-ce-cli containerd.io
+
+  # Installing Nomad. Same versions as the app nodes; on hold until HashiCorp
+  # confirms its signing key is rotated (breach reported 2026-12-05).
+  - apt-get install -y wget gpg coreutils
+  - wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+  - echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" > /etc/apt/sources.list.d/hashicorp.list
+  - apt-get update
+  - apt-get install -y -o Dpkg::Options::=--force-confold nomad=2.1.1-1
+
+  # Installing Consul; force-confold keeps the config written above. Consul
+  # starts before Nomad, so Nomad finds it at once.
+  - apt-get install -y -o Dpkg::Options::=--force-confold consul=2.1.0-1
+  - systemctl enable --now consul
+
+  # Start Nomad
+  - mkdir -p /opt/nomad/data/alloc
+  - systemctl enable --now nomad
