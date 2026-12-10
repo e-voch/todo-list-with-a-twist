@@ -1,7 +1,7 @@
 .PHONY: help fmt vet lint build run test test-e2e coverage cover up down reset kafka migrate-status migrate-up migrate-down \
 	nomad-agent nomad-volumes nomad-up nomad-down nomad-reset nomad-status nomad-url test-e2e-nomad \
 	nomad-logs-up nomad-logs-down nomad-dashboards-url nomad-metrics-up nomad-metrics-down nomad-prometheus-url \
-	nomad-grafana-url nomad-traefik-url 
+	nomad-grafana-url nomad-traefik-url cluster-plan cluster-up
 
 DATABASE_URL = postgres://todo:todo@localhost:5432/todo?sslmode=disable
 UNIT_PKGS = $$(go list ./... | grep -v /test/e2e)
@@ -14,6 +14,12 @@ NOMAD_LOGS = opensearch opensearch-dashboards fluent-bit
 # Prometheus first: Grafana reads its address when it starts. node-exporter
 # is a system job, so it runs on every node.
 NOMAD_METRICS = prometheus grafana node-exporter
+# Everything production runs, in start order. Backing services first: the app
+# looks them up when it starts. Metrics and logging use the lists above.
+CLUSTER_JOBS = postgres-ha redis kafka app traefik
+# Volumes a fresh cluster needs. The old pgdata and pgdata-replica are left
+# out: their jobs were replaced by postgres-ha.
+CLUSTER_VOLUMES = kafkadata osdata promdata pgha-1 pgha-2 pgha-3
 # Host volume folders for the Nomad jobs, the Nomad version of compose's named volumes.
 NOMAD_DATA = $(CURDIR)/.nomad-data
 
@@ -51,6 +57,8 @@ help:
 	@echo "  nomad-grafana-url print the address Grafana is listening on (login admin/admin)"
 	@echo "  nomad-traefik-url print the Traefik dashboard address on every node"
 	@echo "  test-e2e-nomad  run e2e tests against the app running on Nomad"
+	@echo "  cluster-plan    compare every production job file with what runs on the cluster (changes nothing)"
+	@echo "  cluster-up      bring a real cluster up to what production runs: node pool, volumes, every job"
 
 fmt:
 	go fmt ./...
@@ -193,3 +201,39 @@ test-e2e-nomad:
 
 application-image-build:
 	echo "to be done"
+
+# The real cluster (NOMAD_ADDR over WireGuard). Run from the repo root: some
+# jobs read files by path.
+
+# Dry run: for each job, does the file match what is running? Exit codes of
+# nomad job plan: 0 no changes, 1 changes, 255 error.
+cluster-plan:
+	@for job in $(CLUSTER_JOBS) $(NOMAD_METRICS) $(NOMAD_LOGS) app-autoscaler; do \
+		nomad job plan $(NOMAD_DIR)/$$job.nomad.hcl > /dev/null 2>&1; rc=$$?; \
+		case $$rc in \
+			0) echo "$$job: no changes";; \
+			1) echo "$$job: CHANGES (see nomad job plan $(NOMAD_DIR)/$$job.nomad.hcl)";; \
+			*) echo "$$job: ERROR (see nomad job plan $(NOMAD_DIR)/$$job.nomad.hcl)"; exit 1;; \
+		esac; \
+	done
+
+# Brings a cluster up to what production runs. Meant for an empty cluster after
+# a rebuild. On a live one, jobs whose files have not changed stay as they are,
+# and volumes are skipped.
+cluster-up:
+	nomad node pool apply $(NOMAD_DIR)/app.pool.hcl
+	@if [ -z "$$(nomad volume status -type host -t '{{ range . }}{{ .Name }} {{ end }}')" ]; then \
+		for vol in $(CLUSTER_VOLUMES); do nomad volume create $(NOMAD_DIR)/volumes/$$vol.volume.hcl || exit 1; done; \
+	else \
+		echo "Host volumes already exist, skipping them. Create a missing one by hand:"; \
+		echo "  nomad volume create $(NOMAD_DIR)/volumes/<name>.volume.hcl"; \
+	fi
+	@for job in $(CLUSTER_JOBS) $(NOMAD_METRICS) $(NOMAD_LOGS); do \
+		nomad job run $(NOMAD_DIR)/$$job.nomad.hcl || exit 1; \
+	done
+	@if nomad var get nomad/jobs/autoscaler > /dev/null 2>&1; then \
+		nomad job run $(NOMAD_DIR)/app-autoscaler.nomad.hcl; \
+	else \
+		echo "Skipping the autoscaler: its secrets are missing. Set them, then run make cluster-up again:"; \
+		echo "  nomad var put nomad/jobs/autoscaler hcloud_token=<Read & Write token> ssh_key=<SSH key name or ID>"; \
+	fi

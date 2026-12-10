@@ -5,7 +5,12 @@
 name      = "promdata"
 type      = "host"
 plugin_id = "mkdir"
-node_id   = "a0fbce64-4cf8-8823-0963-1fcedd56b515"
+
+# Pinned by server name, not node ID, so it still works on a rebuilt cluster.
+constraint {
+  attribute = "${node.unique.name}"
+  value     = "Private-Nomad-2"
+}
 
 capability {
   access_mode     = "single-node-single-writer"

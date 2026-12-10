@@ -1,7 +1,12 @@
 name      = "osdata"
 type      = "host"
 plugin_id = "mkdir"
-node_id   = "f9bf7748-239e-a264-bd40-be82195cc7fd"
+
+# Pinned by server name, not node ID, so it still works on a rebuilt cluster.
+constraint {
+  attribute = "${node.unique.name}"
+  value     = "Private-Nomad-1"
+}
 
 capability {
   access_mode     = "single-node-single-writer"

@@ -88,9 +88,9 @@ The new volume is empty. That is fine: it becomes the spare, and Patroni
 clones data into it from the leader if a member ever moves there.
 
 Other volumes that lived on the lost server (check the list: `osdata`,
-`pgdata-replica`, `kafkadata`, `promdata`) lost their data with it. Recreate
-each from `deployments/nomad/volumes/` the same way. The volume files that pin
-a `node_id` need the new node's ID first (`nomad node status`).
+`kafkadata`, `promdata`) lost their data with it. Recreate each from
+`deployments/nomad/volumes/` the same way. `osdata` and `promdata` are pinned
+to a server by name, so they land on the new server by themselves.
 
 ## 6. Final checks
 
@@ -98,5 +98,6 @@ a `node_id` need the new node's ID first (`nomad node status`).
 - Private-Nomad-1 or -2: the load balancer shows the server healthy again
   (Traefik runs there, placed by name).
 - `nomad job status`: all jobs running, none pending.
+- `make cluster-plan` (from the repo root): every job says "no changes".
 - Patroni: `curl http://10.0.0.(N+2):8008/health` answers once a member runs
   there.
