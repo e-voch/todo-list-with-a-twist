@@ -1,5 +1,6 @@
 # Consul server config for the 3 core servers (Private-Nomad-1/2/3). Installed
-# by hand as /etc/consul.d/consul.hcl; the package's systemd unit reads every
+# as /etc/consul.d/consul.hcl: by hand on the running servers, by
+# deployments/hetzner/core.cloud-init.yaml.tftpl on a new one; the package's systemd unit reads every
 # file in that folder. See docs/adr/0001-consul-for-patroni-and-service-discovery.md.
 #
 # No gossip encryption and no ACLs, on purpose, like Nomad's ACLs: only

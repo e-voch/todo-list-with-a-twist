@@ -2,6 +2,16 @@
 # cx23 is sold out, so a deleted server could not be replaced with the same type.
 # Only servers labelled lb=web get load balancer traffic (Traefik runs there).
 
+# First-boot setup for a new core server, with the configs from
+# deployments/core/ inserted. Only used when a server is created.
+locals {
+  core_user_data = templatefile("${path.module}/core.cloud-init.yaml.tftpl", {
+    nomad_hcl  = file("${path.module}/../core/nomad.hcl")
+    role_hcl   = file("${path.module}/../core/role.hcl")
+    consul_hcl = file("${path.module}/../core/consul.hcl")
+  })
+}
+
 resource "hcloud_server" "nomad_1" {
   name               = "Private-Nomad-1"
   image              = "ubuntu-26.04"
@@ -12,9 +22,13 @@ resource "hcloud_server" "nomad_1" {
   labels = {
     lb = "web"
   }
+  user_data = local.core_user_data
+  ssh_keys  = [hcloud_ssh_key.laptop.id]
 
   lifecycle {
     prevent_destroy = true
+    # Changing these would replace the server; they only matter at creation.
+    ignore_changes = [user_data, ssh_keys]
   }
 }
 
@@ -28,9 +42,13 @@ resource "hcloud_server" "nomad_2" {
   labels = {
     lb = "web"
   }
+  user_data = local.core_user_data
+  ssh_keys  = [hcloud_ssh_key.laptop.id]
 
   lifecycle {
     prevent_destroy = true
+    # Changing these would replace the server; they only matter at creation.
+    ignore_changes = [user_data, ssh_keys]
   }
 }
 
@@ -41,9 +59,13 @@ resource "hcloud_server" "nomad_3" {
   location           = "hel1"
   delete_protection  = true
   rebuild_protection = true
+  user_data          = local.core_user_data
+  ssh_keys           = [hcloud_ssh_key.laptop.id]
 
   lifecycle {
     prevent_destroy = true
+    # Changing these would replace the server; they only matter at creation.
+    ignore_changes = [user_data, ssh_keys]
   }
 }
 

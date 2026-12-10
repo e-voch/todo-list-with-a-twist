@@ -1,8 +1,9 @@
 # Nomad agent config for the 3 permanent core servers (Private-Nomad-1/2/3).
-# Each runs a Nomad server and a client. Installed by hand as
-# /etc/nomad.d/nomad.hcl, next to role.hcl; Nomad reads every file in that
-# folder. Autoscaled app nodes use deployments/hetzner/app-node.cloud-init.yaml
-# instead.
+# Each runs a Nomad server and a client. Installed as /etc/nomad.d/nomad.hcl,
+# next to role.hcl: by hand on the running servers, by
+# deployments/hetzner/core.cloud-init.yaml.tftpl on a new one. Nomad reads
+# every file in that folder. Autoscaled app nodes use
+# deployments/hetzner/app-node.cloud-init.yaml instead.
 #
 # The servers' own copies hard-code each server's private IP. This file finds
 # it instead (same expression as the app nodes), so one file fits all three.
