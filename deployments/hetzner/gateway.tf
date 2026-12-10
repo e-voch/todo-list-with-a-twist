@@ -2,10 +2,12 @@
 # the internet for the private servers (see the route in network.tf).
 
 resource "hcloud_server" "public_gateway" {
-  name        = "Public-Gateway"
-  image       = "ubuntu-26.04"
-  server_type = "cx23"
-  location    = "hel1"
+  name               = "Public-Gateway"
+  image              = "ubuntu-26.04"
+  server_type        = "cx23"
+  location           = "hel1"
+  delete_protection  = true
+  rebuild_protection = true
 
   lifecycle {
     prevent_destroy = true

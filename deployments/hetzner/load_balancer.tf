@@ -6,7 +6,7 @@ resource "hcloud_load_balancer" "web" {
   location           = "hel1"
   ipv4_id            = 161741577
   ipv6_id            = 161741578
-  delete_protection  = false
+  delete_protection  = true
   labels             = {}
 
   algorithm {
