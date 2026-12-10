@@ -1,7 +1,7 @@
 # todo-prod-net: the private network every server and the load balancer use.
 
 resource "hcloud_network" "private" {
-  delete_protection        = false
+  delete_protection        = true
   expose_routes_to_vswitch = false
   ip_range                 = "10.0.0.0/16"
   labels                   = {}
