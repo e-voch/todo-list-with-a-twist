@@ -6,16 +6,15 @@ resource "hcloud_load_balancer" "web" {
   location           = "hel1"
   ipv4_id            = hcloud_primary_ip.lb_ipv4.id
   ipv6_id            = hcloud_primary_ip.lb_ipv6.id
-  delete_protection  = true
+  delete_protection  = false
   labels             = {}
 
   algorithm {
     type = "round_robin"
   }
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # Holiday teardown 2026-12-11: protection off so a targeted destroy can
+  # delete it. Put prevent_destroy and the protections back after the rebuild.
 }
 
 # Its public IPv4 (65.109.175.138). The website's DNS points at it,
