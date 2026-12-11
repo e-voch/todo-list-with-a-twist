@@ -14,7 +14,7 @@ resource "hcloud_network" "private" {
 
 resource "hcloud_network_subnet" "private" {
   ip_range     = "10.0.0.0/24"
-  network_id   = 12807342
+  network_id   = hcloud_network.private.id
   network_zone = "eu-central"
   type         = "cloud"
   vswitch_id   = null
@@ -25,5 +25,5 @@ resource "hcloud_network_subnet" "private" {
 resource "hcloud_network_route" "internet_via_gateway" {
   destination = "0.0.0.0/0"
   gateway     = "10.0.0.2"
-  network_id  = 12807342
+  network_id  = hcloud_network.private.id
 }

@@ -4,8 +4,8 @@ resource "hcloud_load_balancer" "web" {
   name               = "load-balancer-1"
   load_balancer_type = "lb11"
   location           = "hel1"
-  ipv4_id            = 161741577
-  ipv6_id            = 161741578
+  ipv4_id            = hcloud_primary_ip.lb_ipv4.id
+  ipv6_id            = hcloud_primary_ip.lb_ipv6.id
   delete_protection  = true
   labels             = {}
 
@@ -23,14 +23,16 @@ resource "hcloud_load_balancer" "web" {
 resource "hcloud_primary_ip" "lb_ipv4" {
   name              = "primary_ip-161741577"
   type              = "ipv4"
-  assignee_type     = "load_balancer"
-  assignee_id       = 8210013
+  location          = "hel1"
   auto_delete       = false
   delete_protection = true
   labels            = {}
 
   lifecycle {
     prevent_destroy = true
+    # Which server or load balancer holds the IP is left to Hetzner: a
+    # reference here would loop (the load balancer already points at its IPs).
+    ignore_changes = [assignee_id, assignee_type]
   }
 }
 
@@ -38,14 +40,16 @@ resource "hcloud_primary_ip" "lb_ipv4" {
 resource "hcloud_primary_ip" "lb_ipv6" {
   name              = "primary_ip-161741578"
   type              = "ipv6"
-  assignee_type     = "load_balancer"
-  assignee_id       = 8210013
+  location          = "hel1"
   auto_delete       = false
   delete_protection = true
   labels            = {}
 
   lifecycle {
     prevent_destroy = true
+    # Which server or load balancer holds the IP is left to Hetzner: a
+    # reference here would loop (the load balancer already points at its IPs).
+    ignore_changes = [assignee_id, assignee_type]
   }
 }
 
@@ -84,7 +88,7 @@ resource "hcloud_load_balancer_service" "web_http" {
 resource "hcloud_load_balancer_target" "web_servers" {
   ip               = null
   label_selector   = "lb=web"
-  load_balancer_id = 8210013
+  load_balancer_id = hcloud_load_balancer.web.id
   server_id        = null
   type             = "label_selector"
   use_private_ip   = true
@@ -94,7 +98,7 @@ resource "hcloud_load_balancer_target" "web_servers" {
 resource "hcloud_load_balancer_network" "web" {
   enable_public_interface = true
   ip                      = "10.0.0.6"
-  load_balancer_id        = 8210013
-  network_id              = 12807342
+  load_balancer_id        = hcloud_load_balancer.web.id
+  network_id              = hcloud_network.private.id
   subnet_id               = null
 }

@@ -1,0 +1,48 @@
+#cloud-config
+# First-boot setup for Public-Gateway: WireGuard (the way in for laptops) and
+# NAT (the way out to the internet for the private servers). Copied from the
+# hand-built gateway on 2026-12-10. Terraform fills this in with templatefile()
+# (see gateway.tf); it runs only when the server is created.
+#
+# Interface names: eth0 is public, enp7s0 is private. True for cx23; another
+# server type may name the private one differently (check with ip -brief addr).
+
+packages:
+  - wireguard
+  - iptables
+  - networkd-dispatcher
+
+write_files:
+  # WireGuard. The private key comes from a file on the laptop that runs
+  # Terraform (var.wireguard_key_file), never from git. Peers are laptops.
+  - path: /etc/wireguard/wg0.conf
+    permissions: "0600"
+    content: |
+      [Interface]
+      PrivateKey = ${wg_private_key}
+      Address = 10.8.0.1/24
+      ListenPort = 51820
+      PostUp = iptables -A FORWARD -i %i -j ACCEPT
+      PostUp = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o enp7s0 -j MASQUERADE
+      PostDown = iptables -D FORWARD -i %i -j ACCEPT
+      PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o enp7s0 -j MASQUERADE
+
+      [Peer]
+      PublicKey = 4oOdrLj9D0cw0405tk1AATyGTZpUnNTaMTlZqE9UkAM=
+      AllowedIPs = 10.8.0.2/32
+
+  # NAT for the private servers (they reach the internet through the route
+  # 0.0.0.0/0 -> 10.0.0.2 in network.tf). Runs whenever eth0 comes up.
+  - path: /etc/networkd-dispatcher/routable.d/10-eth0-post-up
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+
+      echo 1 > /proc/sys/net/ipv4/ip_forward
+      iptables -t nat -C POSTROUTING -s '10.0.0.0/16' -o eth0 -j MASQUERADE 2>/dev/null || \
+      iptables -t nat -A POSTROUTING -s '10.0.0.0/16' -o eth0 -j MASQUERADE
+
+runcmd:
+  # eth0 came up before the file above existed, so run it once by hand.
+  - /etc/networkd-dispatcher/routable.d/10-eth0-post-up
+  - systemctl enable --now wg-quick@wg0
