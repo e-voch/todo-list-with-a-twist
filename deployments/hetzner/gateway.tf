@@ -1,6 +1,14 @@
 # Public-Gateway: the only way into the cluster (WireGuard) and the way out to
 # the internet for the private servers (see the route in network.tf).
 
+# The gateway's WireGuard private key, kept in a file on this laptop (outside
+# git), like the Terraform state. A rebuilt gateway must reuse it, or every
+# laptop's VPN config stops matching. Keep a second copy in a password manager.
+variable "wireguard_key_file" {
+  type    = string
+  default = "~/.config/todo-infra/wg-gateway.key"
+}
+
 resource "hcloud_server" "public_gateway" {
   name               = "Public-Gateway"
   image              = "ubuntu-26.04"
@@ -8,9 +16,33 @@ resource "hcloud_server" "public_gateway" {
   location           = "hel1"
   delete_protection  = true
   rebuild_protection = true
+  ssh_keys           = [hcloud_ssh_key.laptop.id]
+
+  # Reuse the protected public IPs, so a rebuilt gateway keeps its addresses
+  # (laptops' WireGuard configs point at the IPv4).
+  public_net {
+    ipv4_enabled = true
+    ipv4         = hcloud_primary_ip.gateway_ipv4.id
+    ipv6_enabled = true
+    ipv6         = hcloud_primary_ip.gateway_ipv6.id
+  }
+  # On the private network from the first boot.
+  network {
+    network_id = hcloud_network.private.id
+    ip         = "10.0.0.2"
+  }
+  depends_on = [hcloud_network_subnet.private]
+
+  # First-boot setup: WireGuard and NAT. sensitive() keeps the key out of
+  # terraform plan output.
+  user_data = templatefile("${path.module}/gateway.cloud-init.yaml.tftpl", {
+    wg_private_key = sensitive(trimspace(file(pathexpand(var.wireguard_key_file))))
+  })
 
   lifecycle {
     prevent_destroy = true
+    # Changing these would replace the server; they only matter at creation.
+    ignore_changes = [user_data, ssh_keys, public_net, network]
   }
 }
 
@@ -19,14 +51,16 @@ resource "hcloud_server" "public_gateway" {
 resource "hcloud_primary_ip" "gateway_ipv4" {
   name              = "primary_ip-160425806"
   type              = "ipv4"
-  assignee_type     = "server"
-  assignee_id       = 174599950
+  location          = "hel1"
   auto_delete       = false
   delete_protection = true
   labels            = {}
 
   lifecycle {
     prevent_destroy = true
+    # Which server or load balancer holds the IP is left to Hetzner: a
+    # reference here would loop (the load balancer already points at its IPs).
+    ignore_changes = [assignee_id, assignee_type]
   }
 }
 
@@ -34,14 +68,16 @@ resource "hcloud_primary_ip" "gateway_ipv4" {
 resource "hcloud_primary_ip" "gateway_ipv6" {
   name              = "primary_ip-160425809"
   type              = "ipv6"
-  assignee_type     = "server"
-  assignee_id       = 174599950
+  location          = "hel1"
   auto_delete       = false
   delete_protection = true
   labels            = {}
 
   lifecycle {
     prevent_destroy = true
+    # Which server or load balancer holds the IP is left to Hetzner: a
+    # reference here would loop (the load balancer already points at its IPs).
+    ignore_changes = [assignee_id, assignee_type]
   }
 }
 
@@ -52,7 +88,7 @@ resource "hcloud_firewall" "gateway" {
   }
   name = "Bastion-Firewall"
   apply_to {
-    server = 174599950
+    server = hcloud_server.public_gateway.id
   }
   rule {
     description     = "Ping from anywhere"
@@ -70,13 +106,4 @@ resource "hcloud_firewall" "gateway" {
     protocol        = "udp"
     source_ips      = ["0.0.0.0/0", "::/0"]
   }
-}
-
-# Its place on the private network.
-resource "hcloud_server_network" "gateway" {
-  alias_ips  = []
-  ip         = "10.0.0.2"
-  network_id = 12807342
-  server_id  = 174599950
-  subnet_id  = null
 }

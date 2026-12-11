@@ -25,10 +25,22 @@ resource "hcloud_server" "nomad_1" {
   user_data = local.core_user_data
   ssh_keys  = [hcloud_ssh_key.laptop.id]
 
+  # Private only: no public IPs, and on the private network from the first
+  # boot, so cloud-init can reach the internet through the gateway.
+  public_net {
+    ipv4_enabled = false
+    ipv6_enabled = false
+  }
+  network {
+    network_id = hcloud_network.private.id
+    ip         = "10.0.0.3"
+  }
+  depends_on = [hcloud_network_subnet.private]
+
   lifecycle {
     prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
-    ignore_changes = [user_data, ssh_keys]
+    ignore_changes = [user_data, ssh_keys, public_net, network]
   }
 }
 
@@ -45,10 +57,22 @@ resource "hcloud_server" "nomad_2" {
   user_data = local.core_user_data
   ssh_keys  = [hcloud_ssh_key.laptop.id]
 
+  # Private only: no public IPs, and on the private network from the first
+  # boot, so cloud-init can reach the internet through the gateway.
+  public_net {
+    ipv4_enabled = false
+    ipv6_enabled = false
+  }
+  network {
+    network_id = hcloud_network.private.id
+    ip         = "10.0.0.4"
+  }
+  depends_on = [hcloud_network_subnet.private]
+
   lifecycle {
     prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
-    ignore_changes = [user_data, ssh_keys]
+    ignore_changes = [user_data, ssh_keys, public_net, network]
   }
 }
 
@@ -62,31 +86,21 @@ resource "hcloud_server" "nomad_3" {
   user_data          = local.core_user_data
   ssh_keys           = [hcloud_ssh_key.laptop.id]
 
+  # Private only: no public IPs, and on the private network from the first
+  # boot, so cloud-init can reach the internet through the gateway.
+  public_net {
+    ipv4_enabled = false
+    ipv6_enabled = false
+  }
+  network {
+    network_id = hcloud_network.private.id
+    ip         = "10.0.0.5"
+  }
+  depends_on = [hcloud_network_subnet.private]
+
   lifecycle {
     prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
-    ignore_changes = [user_data, ssh_keys]
+    ignore_changes = [user_data, ssh_keys, public_net, network]
   }
-}
-
-# Their places on the private network.
-resource "hcloud_server_network" "nomad_1" {
-  alias_ips  = []
-  ip         = "10.0.0.3"
-  network_id = 12807342
-  server_id  = 174599951
-}
-
-resource "hcloud_server_network" "nomad_2" {
-  alias_ips  = []
-  ip         = "10.0.0.4"
-  network_id = 12807342
-  server_id  = 174599952
-}
-
-resource "hcloud_server_network" "nomad_3" {
-  alias_ips  = []
-  ip         = "10.0.0.5"
-  network_id = 12807342
-  server_id  = 174599953
 }
