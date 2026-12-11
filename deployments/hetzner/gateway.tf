@@ -14,8 +14,8 @@ resource "hcloud_server" "public_gateway" {
   image              = "ubuntu-26.04"
   server_type        = "cx23"
   location           = "hel1"
-  delete_protection  = true
-  rebuild_protection = true
+  delete_protection  = false
+  rebuild_protection = false
   ssh_keys           = [hcloud_ssh_key.laptop.id]
 
   # Reuse the protected public IPs, so a rebuilt gateway keeps its addresses
@@ -40,7 +40,6 @@ resource "hcloud_server" "public_gateway" {
   })
 
   lifecycle {
-    prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
     ignore_changes = [user_data, ssh_keys, public_net, network]
   }
