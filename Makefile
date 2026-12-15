@@ -175,27 +175,42 @@ nomad-metrics-down:
 nomad-status:
 	nomad job status
 
-NOMAD_URL = nomad service info -t '{{ range . }}http://{{ .Address }}:{{ .Port }}{{ "\n" }}{{ end }}' todo-app
+# Services register in Consul, not Nomad (provider = "consul" since 686473a),
+# so the *-url targets ask Consul's HTTP API for the healthy copies. Consul
+# listens on port 8500 of the same server as NOMAD_ADDR; set CONSUL_HTTP_ADDR
+# to use another address.
+CONSUL_HTTP_ADDR ?= $(if $(NOMAD_ADDR),$(subst :4646,:8500,$(NOMAD_ADDR)),http://127.0.0.1:8500)
+
+# $(call consul_urls,<service>,<path>): one http://address:port<path> line per
+# healthy copy; prints nothing if there is none.
+consul_urls = curl -sf "$(CONSUL_HTTP_ADDR)/v1/health/service/$(1)?passing" | jq -r '.[] | "http://\(.Service.Address):\(.Service.Port)$(2)"'
+
+# Same, but fails with a message when no healthy copy is found.
+print_urls = out="$$($(call consul_urls,$(1),$(2)))"; \
+	if [ -z "$$out" ]; then echo "$(1): no healthy copy in Consul at $(CONSUL_HTTP_ADDR)" >&2; exit 1; fi; \
+	echo "$$out"
+
+NOMAD_URL = $(call consul_urls,todo-app)
 
 nomad-url:
-	@$(NOMAD_URL)
+	@$(call print_urls,todo-app)
 
 nomad-dashboards-url:
-	@nomad service info -t '{{ range . }}http://{{ .Address }}:{{ .Port }}{{ "\n" }}{{ end }}' opensearch-dashboards
+	@$(call print_urls,opensearch-dashboards)
 
 nomad-prometheus-url:
-	@nomad service info -t '{{ range . }}http://{{ .Address }}:{{ .Port }}{{ "\n" }}{{ end }}' prometheus
+	@$(call print_urls,prometheus)
 
 nomad-grafana-url:
-	@nomad service info -t '{{ range . }}http://{{ .Address }}:{{ .Port }}{{ "\n" }}{{ end }}' grafana
+	@$(call print_urls,grafana)
 
 nomad-traefik-url:
-	@nomad service info -t '{{ range . }}http://{{ .Address }}:{{ .Port }}/dashboard/{{ "\n" }}{{ end }}' traefik
+	@$(call print_urls,traefik,/dashboard/)
 
 # The app's port on Nomad is dynamic, so look it up rather than hardcoding it.
 test-e2e-nomad:
 	@url="$$($(NOMAD_URL) 2>/dev/null | head -n1)"; \
-	if [ -z "$$url" ]; then echo "todo-app is not registered in Nomad (run make nomad-up)"; exit 1; fi; \
+	if [ -z "$$url" ]; then echo "todo-app has no healthy copy in Consul at $(CONSUL_HTTP_ADDR)"; exit 1; fi; \
 	echo "testing $$url"; \
 	E2E_BASE_URL="$$url" go test -count=1 ./test/e2e/
 
