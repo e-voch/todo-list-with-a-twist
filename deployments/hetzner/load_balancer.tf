@@ -56,7 +56,7 @@ resource "hcloud_primary_ip" "lb_ipv6" {
 resource "hcloud_load_balancer_service" "web_http" {
   destination_port = 8000
   listen_port      = 80
-  load_balancer_id = "8210013"
+  load_balancer_id = hcloud_load_balancer.web.id
   protocol         = "http"
   proxyprotocol    = false
   health_check {
@@ -91,6 +91,7 @@ resource "hcloud_load_balancer_target" "web_servers" {
   server_id        = null
   type             = "label_selector"
   use_private_ip   = true
+  depends_on = [hcloud_load_balancer_network.web]
 }
 
 # Its place on the private network.
