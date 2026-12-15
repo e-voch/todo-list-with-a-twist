@@ -4,6 +4,11 @@ name      = "kafkadata"
 type      = "host"
 plugin_id = "mkdir"
 
+constraint {
+  attribute = "${node.unique.name}"
+  value     = "Private-Nomad-3"
+}
+
 capability {
   access_mode     = "single-node-single-writer"
   attachment_mode = "file-system"

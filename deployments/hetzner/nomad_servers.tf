@@ -17,8 +17,8 @@ resource "hcloud_server" "nomad_1" {
   image              = "ubuntu-26.04"
   server_type        = "cx23"
   location           = "hel1"
-  delete_protection  = false
-  rebuild_protection = false
+  delete_protection  = true
+  rebuild_protection = true
   labels = {
     lb = "web"
   }
@@ -38,6 +38,7 @@ resource "hcloud_server" "nomad_1" {
   depends_on = [hcloud_network_subnet.private]
 
   lifecycle {
+    prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
     ignore_changes = [user_data, ssh_keys, public_net, network]
   }
@@ -48,8 +49,8 @@ resource "hcloud_server" "nomad_2" {
   image              = "ubuntu-26.04"
   server_type        = "cx23"
   location           = "hel1"
-  delete_protection  = false
-  rebuild_protection = false
+  delete_protection  = true
+  rebuild_protection = true
   labels = {
     lb = "web"
   }
@@ -69,6 +70,7 @@ resource "hcloud_server" "nomad_2" {
   depends_on = [hcloud_network_subnet.private]
 
   lifecycle {
+    prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
     ignore_changes = [user_data, ssh_keys, public_net, network]
   }
@@ -79,8 +81,8 @@ resource "hcloud_server" "nomad_3" {
   image              = "ubuntu-26.04"
   server_type        = "cx23"
   location           = "hel1"
-  delete_protection  = false
-  rebuild_protection = false
+  delete_protection  = true
+  rebuild_protection = true
   user_data          = local.core_user_data
   ssh_keys           = [hcloud_ssh_key.laptop.id]
 
@@ -97,6 +99,7 @@ resource "hcloud_server" "nomad_3" {
   depends_on = [hcloud_network_subnet.private]
 
   lifecycle {
+    prevent_destroy = true
     # Changing these would replace the server; they only matter at creation.
     ignore_changes = [user_data, ssh_keys, public_net, network]
   }
