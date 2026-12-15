@@ -129,7 +129,7 @@ scaling "app_nodes" {
       hcloud_location                = "hel1"
       hcloud_image                   = "ubuntu-26.04"
       hcloud_server_type             = "cx23"
-      hcloud_networks                = "12807342" # todo-prod-net
+      hcloud_networks                = "todo-prod-net" # todo-prod-net
       hcloud_public_net_enable_ipv4  = "false"
       hcloud_public_net_enable_ipv6  = "false"
       hcloud_ssh_keys                = "{{ with nomadVar "nomad/jobs/autoscaler" }}{{ .ssh_key }}{{ end }}"
