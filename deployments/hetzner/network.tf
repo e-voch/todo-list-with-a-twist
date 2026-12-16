@@ -1,15 +1,14 @@
 # todo-prod-net: the private network every server and the load balancer use.
 
 resource "hcloud_network" "private" {
-  delete_protection        = true
+  delete_protection        = false
   expose_routes_to_vswitch = false
   ip_range                 = "10.0.0.0/16"
   labels                   = {}
   name                     = "todo-prod-net"
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # Holiday teardown 2026-12-11: protection off so a targeted destroy can
+  # delete it. Put prevent_destroy and the protections back after the rebuild.
 }
 
 resource "hcloud_network_subnet" "private" {
