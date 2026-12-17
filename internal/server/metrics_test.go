@@ -13,7 +13,7 @@ import (
 
 func Test_measureRequests(t *testing.T) {
 	reg := prometheus.NewRegistry()
-	h := NewHandler(newFakeStore(), discard, reg)
+	h := NewHandler(newFakeStore(), &fakePublisher{}, discard, reg)
 
 	for _, url := range []string{
 		"/",
