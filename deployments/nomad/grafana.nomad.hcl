@@ -2,6 +2,15 @@ job "grafana" {
   type = "service"
 
   group "grafana" {
+    # Keep off Private-Nomad-1: OpenSearch must run there (its osdata volume)
+    # and needs the CPU. On 2026-12-18 Grafana landed there first and
+    # OpenSearch could not be placed.
+    constraint {
+      attribute = "${node.unique.name}"
+      operator  = "!="
+      value     = "Private-Nomad-1"
+    }
+
     shutdown_delay = "5s"
 
     network {

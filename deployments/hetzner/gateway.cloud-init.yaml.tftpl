@@ -13,6 +13,17 @@ packages:
   - networkd-dispatcher
 
 write_files:
+  # The private network card. Hetzner's own netplan file sometimes misses it
+  # (a race at first boot, seen 2026-12-18), leaving it DOWN with no 10.0.0.2.
+  - path: /etc/netplan/60-private.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          enp7s0:
+            dhcp4: true
+
   # WireGuard. The private key comes from a file on the laptop that runs
   # Terraform (var.wireguard_key_file), never from git. Peers are laptops.
   - path: /etc/wireguard/wg0.conf
@@ -43,6 +54,8 @@ write_files:
       iptables -t nat -A POSTROUTING -s '10.0.0.0/16' -o eth0 -j MASQUERADE
 
 runcmd:
+  # The network came up before 60-private.yaml existed, so load it now.
+  - netplan apply
   # eth0 came up before the file above existed, so run it once by hand.
   - /etc/networkd-dispatcher/routable.d/10-eth0-post-up
   - systemctl enable --now wg-quick@wg0
