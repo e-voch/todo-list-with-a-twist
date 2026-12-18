@@ -34,6 +34,11 @@ const maxURLLength = 128
 // in bytes after URL-encoding, so it leaves room for non-ASCII text.
 const maxFormBytes = 4096
 
+// Publisher sends task events to the queue. *queue.Producer satisfies it.
+type Publisher interface {
+	Publish(e task.EventMessage) error
+}
+
 // pageWindow is how many pages either side of the current one get a link.
 const pageWindow = 2
 
@@ -76,7 +81,7 @@ func pageLinks(query string, current, last, window int) []pageLink {
 // NewHandler returns the application's public HTTP routes, and registers
 // their request metrics with reg. The metrics themselves are served by
 // metrics.NewHandler, on a separate private port.
-func NewHandler(store task.Store, logger *slog.Logger, reg prometheus.Registerer) http.Handler {
+func NewHandler(store task.Store, pub Publisher, logger *slog.Logger, reg prometheus.Registerer) http.Handler {
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
 		panic(err) // the embedded directory is fixed at build time
@@ -91,11 +96,11 @@ func NewHandler(store task.Store, logger *slog.Logger, reg prometheus.Registerer
 	// crawlers and link previews follow every link they see, and a GET delete
 	// link let them delete tasks. A GET to a POST-only path falls through to
 	// the catch-all and gets a 404.
-	mux.HandleFunc("POST /delete/", deleteHandler(store, logger))
+	mux.HandleFunc("POST /delete/", deleteHandler(store, pub, logger))
 	mux.HandleFunc("GET /edit/", editFormHandler(store, logger))
-	mux.HandleFunc("POST /edit/", updateHandler(store, logger))
+	mux.HandleFunc("POST /edit/", updateHandler(store, pub, logger))
 	mux.HandleFunc("GET /{$}", homeHandler(store, logger))
-	mux.HandleFunc("POST /{$}", createHandler(store, logger))
+	mux.HandleFunc("POST /{$}", createHandler(store, pub, logger))
 	mux.HandleFunc("/", notFoundHandler)
 	// The middleware sits outside limitURLLength, so the requests it rejects
 	// are logged and counted too.
@@ -131,7 +136,7 @@ func readTask(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (titl
 	return title, r.PostFormValue("fdescription"), true
 }
 
-func createHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
+func createHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !readForm(w, r, logger) {
 			return
@@ -153,6 +158,10 @@ func createHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
 			return
 		}
 		logger.Info("task created", "task_id", id)
+		publish(pub, logger, task.EventMessage{
+			Type: task.EventCreated,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
 }
@@ -234,7 +243,7 @@ func parseID(w http.ResponseWriter, r *http.Request, idStr string, logger *slog.
 	return id, true
 }
 
-func deleteHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
+func deleteHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !readForm(w, r, logger) {
 			return
@@ -248,7 +257,7 @@ func deleteHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
 		if errors.Is(err, storage.ErrNotFound) {
 			// Already gone: a stale tab or a second click. The user wanted it
 			// deleted, and it is, so this is not an error. No event: the
-			// delete that removed it recorded one.
+			// delete that removed it published one.
 			logger.Info("task already deleted", "task_id", id)
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
@@ -259,11 +268,12 @@ func deleteHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
 			return
 		}
 		logger.Info("task deleted", "task_id", id)
+		publish(pub, logger, task.EventMessage{Type: task.EventDeleted, Task: task.Task{ID: id}})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
 }
 
-func updateHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
+func updateHandler(store task.Store, pub Publisher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !readForm(w, r, logger) {
 			return
@@ -283,6 +293,10 @@ func updateHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
 			return
 		}
 		logger.Info("task updated", "task_id", id)
+		publish(pub, logger, task.EventMessage{
+			Type: task.EventEdited,
+			Task: task.Task{ID: id, Title: title, Description: description},
+		})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
 }
@@ -315,5 +329,16 @@ func editFormHandler(store task.Store, logger *slog.Logger) http.HandlerFunc {
 		if err := editTmpl.Execute(w, data); err != nil {
 			logger.Error("render failed", "err", err)
 		}
+	}
+}
+
+// publish queues e after the store write has already succeeded, without
+// waiting for Kafka, so a Kafka outage never blocks a request. A failure is
+// only logged: the task is saved, so the request still succeeds, but the
+// event is lost and the task gets no recommended steps. That loss is
+// accepted; an outbox table would close it (removed as not worth its cost).
+func publish(pub Publisher, logger *slog.Logger, e task.EventMessage) {
+	if err := pub.Publish(e); err != nil {
+		logger.Error("publish failed", "type", e.Type, "task_id", e.Task.ID, "err", err)
 	}
 }

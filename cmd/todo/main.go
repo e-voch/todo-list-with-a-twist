@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 
 	"todo/internal/cache"
 	"todo/internal/metrics"
-	"todo/internal/outbox"
 	"todo/internal/queue"
 	"todo/internal/server"
 	"todo/internal/storage"
@@ -56,11 +54,6 @@ func main() {
 	}
 	defer producer.Close()
 
-	// Writes only touch Postgres; their events wait in the outbox table. This
-	// sends them to Kafka in the background, so a request never waits on Kafka
-	// and an event outlives a Kafka outage. Every copy runs one.
-	go outbox.NewRelay(store, producer, logger, reg).Run(context.Background())
-
 	// Metrics get their own server, so the public port never serves them.
 	go func() {
 		logger.Info("metrics server starting", "addr", *metricsAddr)
@@ -71,7 +64,7 @@ func main() {
 	}()
 
 	logger.Info("server started", "addr", ":8080")
-	if err := http.ListenAndServe(":8080", server.NewHandler(cached, logger, reg)); err != nil {
+	if err := http.ListenAndServe(":8080", server.NewHandler(cached, producer, logger, reg)); err != nil {
 		logger.Error("server failed", "err", err)
 		os.Exit(1)
 	}
